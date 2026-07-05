@@ -1,0 +1,15 @@
+class FetchError(Exception):
+    """Raised when an HTTP fetch fails."""
+
+    def __init__(self, message: str, url: str | None = None):
+        self.url = url
+        super().__init__(message)
+
+
+class PageTooLargeError(Exception):
+    """Raised when a fetched page exceeds the configured size limit."""
+
+    def __init__(self, message: str, url: str | None = None, size_bytes: int | None = None):
+        self.url = url
+        self.size_bytes = size_bytes
+        super().__init__(message)
