@@ -13,3 +13,11 @@ class PageTooLargeError(Exception):
         self.url = url
         self.size_bytes = size_bytes
         super().__init__(message)
+
+
+class RobotsDisallowedError(Exception):
+    """Raised when robots.txt disallows crawling the requested URL."""
+
+    def __init__(self, message: str, url: str | None = None):
+        self.url = url
+        super().__init__(message)

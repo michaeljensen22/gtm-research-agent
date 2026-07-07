@@ -61,7 +61,9 @@ def test_crawl_fetch_error_returns_502():
         response = client.post("/research/crawl", json={"url": "https://example.com"})
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Failed to fetch URL: connection timeout"
+    data = response.json()
+    assert data["detail"] == "Failed to fetch URL: connection timeout"
+    assert data["url"] == "https://example.com"
 
 
 def test_crawl_page_too_large_returns_413():
@@ -78,4 +80,8 @@ def test_crawl_page_too_large_returns_413():
         response = client.post("/research/crawl", json={"url": "https://example.com"})
 
     assert response.status_code == 413
-    assert "exceeds maximum size" in response.json()["detail"]
+    data = response.json()
+    assert "exceeds maximum size" in data["detail"]
+    assert data["url"] == "https://example.com"
+    assert data["size_bytes"] == 6_000_000
+

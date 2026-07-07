@@ -1,11 +1,15 @@
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
 from gtm_research_agent.api.routes import health, research
-from gtm_research_agent.core.exceptions import FetchError, PageTooLargeError
+from gtm_research_agent.core.config import get_settings
+from gtm_research_agent.core.error_handlers import register_exception_handlers
+from gtm_research_agent.core.logging import setup_logging
 
 
 def create_app() -> FastAPI:
+    settings = get_settings()
+    setup_logging(settings.log_level)
+
     app = FastAPI(
         title="GTM Research Agent",
         description="Crawl company websites and generate GTM research",
@@ -14,20 +18,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(research.router)
-
-    @app.exception_handler(FetchError)
-    async def fetch_error_handler(_request: Request, exc: FetchError) -> JSONResponse:
-        return JSONResponse(
-            status_code=502,
-            content={"detail": str(exc)},
-        )
-
-    @app.exception_handler(PageTooLargeError)
-    async def page_too_large_handler(_request: Request, exc: PageTooLargeError) -> JSONResponse:
-        return JSONResponse(
-            status_code=413,
-            content={"detail": str(exc)},
-        )
+    register_exception_handlers(app)
 
     return app
 

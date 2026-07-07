@@ -12,6 +12,15 @@ class Settings(BaseSettings):
     user_agent: str = "GTM-Research-Agent/0.1.0"
     max_response_bytes: int = 5_000_000
 
+    # Crawl limits (Sprint 2)
+    max_pages_default: int = 10
+    max_pages_limit: int = 50
+    max_depth_default: int = 2
+    respect_robots_txt: bool = True
+
+    # Logging
+    log_level: str = "INFO"
+
 
 def get_settings() -> Settings:
     return Settings()
