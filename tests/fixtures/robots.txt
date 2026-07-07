@@ -1,0 +1,5 @@
+User-agent: GTM-Research-Agent/0.1.0
+Disallow: /private/
+
+User-agent: *
+Disallow: /admin/
