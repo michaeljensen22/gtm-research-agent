@@ -26,3 +26,15 @@ def test_extract_page_content_handles_missing_title():
     assert result.title == ""
     assert result.text == "Hello world"
     assert result.text_preview == "Hello world"
+
+
+def test_extract_page_content_keeps_full_text_beyond_preview_limit():
+    long_paragraph = "signal " * 80
+    html = f"<html><head><title>Long Page</title></head><body><p>{long_paragraph}</p></body></html>"
+
+    result = extract_page_content(html)
+
+    assert len(result.text) > 200
+    assert len(result.text_preview) <= 203
+    assert result.text_preview.endswith("...")
+    assert result.text.startswith("Long Page")

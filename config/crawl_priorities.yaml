@@ -1,0 +1,92 @@
+# Crawl priority weights — higher values are fetched first when page budget is limited.
+# Operator-tunable strategy config (not per-request API input).
+
+patterns:
+  - pattern: "^/$"
+    weight: 100
+    label: homepage
+  - pattern: "/pricing"
+    weight: 95
+    label: pricing
+  - pattern: "/plans"
+    weight: 90
+    label: plans
+  - pattern: "/about"
+    weight: 90
+    label: about
+  - pattern: "/company"
+    weight: 85
+    label: company
+  - pattern: "/product"
+    weight: 85
+    label: product
+  - pattern: "/platform"
+    weight: 85
+    label: platform
+  - pattern: "/solutions"
+    weight: 80
+    label: solutions
+  - pattern: "/customers"
+    weight: 80
+    label: customers
+  - pattern: "/case-stud"
+    weight: 75
+    label: case_studies
+  - pattern: "/integrations"
+    weight: 70
+    label: integrations
+  - pattern: "/security"
+    weight: 70
+    label: security
+  - pattern: "/trust"
+    weight: 70
+    label: trust
+  - pattern: "/careers"
+    weight: 65
+    label: careers
+  - pattern: "/team"
+    weight: 65
+    label: team
+  - pattern: "/contact"
+    weight: 60
+    label: contact
+  - pattern: "/blog"
+    weight: 40
+    label: blog
+  - pattern: "/news"
+    weight: 35
+    label: news
+  - pattern: "/press"
+    weight: 35
+    label: press
+  - pattern: "/legal"
+    weight: 10
+    label: legal
+  - pattern: "/privacy"
+    weight: 10
+    label: privacy
+  - pattern: "/terms"
+    weight: 10
+    label: terms
+  - pattern: "^/en-us"
+    weight: 98
+    label: english_us
+  - pattern: "^/en"
+    weight: 96
+    label: english
+  - pattern: "^/us"
+    weight: 94
+    label: us
+
+default_weight: 50
+
+exclude_patterns:
+  - "/tag/"
+  - "/author/"
+  - "/category/"
+  - "/feed/"
+  - "/wp-json/"
+  - "\\?"
+  - "\\.(pdf|png|jpg|jpeg|gif|svg|zip|css|js)$"
+  # Non-English locale path prefixes (common on global sites)
+  - "^/(fr|de|es|it|ja|pt|nl|ko|zh|ar|ru|pl|sv|da|no|fi)(/|-|$)"

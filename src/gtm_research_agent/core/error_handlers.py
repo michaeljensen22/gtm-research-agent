@@ -1,7 +1,12 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from gtm_research_agent.core.exceptions import FetchError, PageTooLargeError, RobotsDisallowedError
+from gtm_research_agent.core.exceptions import (
+    FetchError,
+    JobNotFoundError,
+    PageTooLargeError,
+    RobotsDisallowedError,
+)
 from gtm_research_agent.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -52,4 +57,15 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=403,
             content=_error_content(exc, url=exc.url),
+        )
+
+    @app.exception_handler(JobNotFoundError)
+    async def job_not_found_handler(_request: Request, exc: JobNotFoundError) -> JSONResponse:
+        logger.info(
+            "crawl job not found",
+            extra={"event": "crawl_job_lookup_missing", "job_id": exc.job_id, "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=404,
+            content=_error_content(exc, job_id=exc.job_id),
         )

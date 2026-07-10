@@ -1,5 +1,5 @@
+import heapq
 import time
-from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -8,12 +8,18 @@ import httpx
 from gtm_research_agent.core.config import Settings
 from gtm_research_agent.core.exceptions import FetchError, PageTooLargeError, RobotsDisallowedError
 from gtm_research_agent.core.logging import get_logger
+from gtm_research_agent.core.priority_config import CrawlPriorityConfig, load_crawl_priority_config
 from gtm_research_agent.services.crawler.extractor import extract_page_content
 from gtm_research_agent.services.crawler.fetcher import fetch_url
 from gtm_research_agent.services.crawler.link_extractor import extract_links, normalize_url
 from gtm_research_agent.services.crawler.robots import RobotsChecker
+from gtm_research_agent.services.crawler.sitemap import discover_sitemap_urls
+from gtm_research_agent.services.crawler.url_scorer import score_url, should_exclude
 
 logger = get_logger(__name__)
+
+STOPPED_PAGE_BUDGET_REACHED = "page_budget_reached"
+STOPPED_QUEUE_EXHAUSTED = "queue_exhausted"
 
 
 @dataclass(frozen=True)
@@ -22,8 +28,10 @@ class CrawledPage:
     final_url: str
     status_code: int
     title: str
+    text: str
     text_preview: str
     text_length: int
+    priority_score: int
     depth: int
     fetched_at: datetime
 
@@ -31,7 +39,9 @@ class CrawledPage:
 @dataclass(frozen=True)
 class SiteCrawlStats:
     pages_crawled: int
+    pages_discovered: int
     pages_skipped_robots: int
+    pages_skipped_excluded: int
     pages_skipped_duplicate: int
     fetch_errors: int
 
@@ -41,6 +51,7 @@ class SiteCrawlResult:
     seed_url: str
     pages: list[CrawledPage]
     stats: SiteCrawlStats
+    stopped_reason: str
     completed_at: datetime
 
 
@@ -50,9 +61,11 @@ def crawl_site(
     max_depth: int,
     settings: Settings | None = None,
     client: httpx.Client | None = None,
+    priority_config: CrawlPriorityConfig | None = None,
 ) -> SiteCrawlResult:
     settings = settings or Settings()
     max_pages = min(max_pages, settings.max_pages_limit)
+    priority_config = priority_config or load_crawl_priority_config(settings.crawl_priorities_file)
 
     robots = RobotsChecker(settings=settings, client=client)
     normalized_seed = normalize_url(seed_url)
@@ -64,15 +77,55 @@ def crawl_site(
         )
 
     started_at = time.perf_counter()
-    queue: deque[tuple[str, int]] = deque([(normalized_seed, 0)])
-    visited: set[str] = {normalized_seed}
+    queue: list[tuple[int, int, int, str]] = []
+    visited: set[str] = set()
+    enqueue_counter = 0
     pages: list[CrawledPage] = []
     pages_skipped_robots = 0
+    pages_skipped_excluded = 0
     pages_skipped_duplicate = 0
     fetch_errors = 0
 
+    def try_enqueue(url: str, depth: int) -> None:
+        nonlocal enqueue_counter, pages_skipped_duplicate, pages_skipped_excluded, pages_skipped_robots
+
+        normalized = normalize_url(url)
+
+        if normalized in visited:
+            pages_skipped_duplicate += 1
+            return
+
+        visited.add(normalized)
+
+        if should_exclude(normalized, priority_config):
+            pages_skipped_excluded += 1
+            logger.info(
+                "link skipped by exclude pattern",
+                extra={"event": "page_skipped_excluded", "url": normalized},
+            )
+            return
+
+        if not robots.can_fetch(normalized):
+            pages_skipped_robots += 1
+            logger.info(
+                "link skipped by robots.txt",
+                extra={"event": "page_skipped_robots", "url": normalized},
+            )
+            return
+
+        if depth > max_depth:
+            return
+
+        priority = score_url(normalized, priority_config)
+        heapq.heappush(queue, (-priority, depth, enqueue_counter, normalized))
+        enqueue_counter += 1
+
+    try_enqueue(normalized_seed, depth=0)
+    for sitemap_url in discover_sitemap_urls(normalized_seed, settings=settings, client=client):
+        try_enqueue(sitemap_url, depth=1)
+
     while queue and len(pages) < max_pages:
-        url, depth = queue.popleft()
+        _, depth, _, url = heapq.heappop(queue)
 
         try:
             fetch_result = fetch_url(url, settings=settings, client=client)
@@ -85,14 +138,17 @@ def crawl_site(
             )
             continue
 
+        priority_score = score_url(url, priority_config)
         pages.append(
             CrawledPage(
                 url=fetch_result.url,
                 final_url=fetch_result.final_url,
                 status_code=fetch_result.status_code,
                 title=extracted.title,
+                text=extracted.text,
                 text_preview=extracted.text_preview,
                 text_length=len(extracted.text),
+                priority_score=priority_score,
                 depth=depth,
                 fetched_at=fetch_result.fetched_at,
             )
@@ -103,29 +159,19 @@ def crawl_site(
                 "event": "page_crawled",
                 "url": fetch_result.final_url,
                 "status_code": fetch_result.status_code,
+                "priority_score": priority_score,
                 "page_count": len(pages),
             },
         )
 
-        if depth >= max_depth:
-            continue
-
         for link in extract_links(fetch_result.html, fetch_result.final_url):
-            if link in visited:
-                pages_skipped_duplicate += 1
-                continue
+            try_enqueue(link, depth=depth + 1)
 
-            visited.add(link)
-
-            if not robots.can_fetch(link):
-                pages_skipped_robots += 1
-                logger.info(
-                    "link skipped by robots.txt",
-                    extra={"event": "page_skipped_robots", "url": link},
-                )
-                continue
-
-            queue.append((link, depth + 1))
+    stopped_reason = (
+        STOPPED_PAGE_BUDGET_REACHED
+        if queue and len(pages) >= max_pages
+        else STOPPED_QUEUE_EXHAUSTED
+    )
 
     duration_ms = int((time.perf_counter() - started_at) * 1000)
     logger.info(
@@ -134,6 +180,8 @@ def crawl_site(
             "event": "site_crawl_completed",
             "url": normalized_seed,
             "page_count": len(pages),
+            "pages_discovered": len(visited),
+            "stopped_reason": stopped_reason,
             "duration_ms": duration_ms,
         },
     )
@@ -143,9 +191,12 @@ def crawl_site(
         pages=pages,
         stats=SiteCrawlStats(
             pages_crawled=len(pages),
+            pages_discovered=len(visited),
             pages_skipped_robots=pages_skipped_robots,
+            pages_skipped_excluded=pages_skipped_excluded,
             pages_skipped_duplicate=pages_skipped_duplicate,
             fetch_errors=fetch_errors,
         ),
+        stopped_reason=stopped_reason,
         completed_at=datetime.now(UTC),
     )

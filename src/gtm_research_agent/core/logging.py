@@ -19,8 +19,11 @@ class JsonFormatter(logging.Formatter):
         for key in (
             "event",
             "url",
+            "job_id",
             "status_code",
             "page_count",
+            "pages_discovered",
+            "stopped_reason",
             "duration_ms",
             "error",
             "max_pages",

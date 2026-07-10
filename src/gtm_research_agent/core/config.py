@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     max_depth_default: int = 2
     respect_robots_txt: bool = True
 
+    # Crawl strategy (Sprint 3)
+    crawl_priorities_file: str = "config/crawl_priorities.yaml"
+    database_path: str = "data/gtm_research.db"
+
     # Logging
     log_level: str = "INFO"
 

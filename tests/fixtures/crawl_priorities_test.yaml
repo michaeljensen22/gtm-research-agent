@@ -1,0 +1,17 @@
+patterns:
+  - pattern: "^/$"
+    weight: 100
+    label: homepage
+  - pattern: "/pricing"
+    weight: 95
+    label: pricing
+  - pattern: "/blog"
+    weight: 20
+    label: blog
+
+default_weight: 50
+
+exclude_patterns:
+  - "/tag/"
+  - "\\?"
+  - "\\.pdf$"

@@ -1,14 +1,25 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 
-from gtm_research_agent.api.dependencies import get_app_settings
-from gtm_research_agent.api.mappers import to_site_crawl_response
+from gtm_research_agent.api.dependencies import get_app_settings, get_crawl_job_repository
+from gtm_research_agent.api.mappers import (
+    to_site_crawl_job_response,
+    to_site_crawl_job_status_response,
+)
 from gtm_research_agent.core.config import Settings
+from gtm_research_agent.core.exceptions import JobNotFoundError, RobotsDisallowedError
 from gtm_research_agent.core.logging import get_logger
+from gtm_research_agent.db.repository import CrawlJobRepository
 from gtm_research_agent.models.requests import CrawlRequest, SiteCrawlRequest
-from gtm_research_agent.models.responses import CrawlResponse, SiteCrawlResponse
+from gtm_research_agent.models.responses import (
+    CrawlResponse,
+    SiteCrawlJobResponse,
+    SiteCrawlJobStatusResponse,
+)
 from gtm_research_agent.services.crawler.extractor import extract_page_content
 from gtm_research_agent.services.crawler.fetcher import fetch_url
-from gtm_research_agent.services.crawler.site_crawler import crawl_site
+from gtm_research_agent.services.crawler.link_extractor import normalize_url
+from gtm_research_agent.services.crawler.robots import RobotsChecker
+from gtm_research_agent.services.jobs.crawl_job_runner import run_crawl_job
 
 router = APIRouter(prefix="/research", tags=["research"])
 logger = get_logger(__name__)
@@ -45,40 +56,71 @@ def crawl_company_website(
     )
 
 
-@router.post("/crawl/site", response_model=SiteCrawlResponse)
+@router.post(
+    "/crawl/site",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=SiteCrawlJobResponse,
+)
 def crawl_company_site(
     request: SiteCrawlRequest,
+    background_tasks: BackgroundTasks,
     settings: Settings = Depends(get_app_settings),
-) -> SiteCrawlResponse:
+    repository: CrawlJobRepository = Depends(get_crawl_job_repository),
+) -> SiteCrawlJobResponse:
     url = str(request.url)
-    max_pages = request.max_pages or settings.max_pages_default
+    normalized_url = normalize_url(url)
+    max_pages = min(
+        request.max_pages or settings.max_pages_default,
+        settings.max_pages_limit,
+    )
     max_depth = request.max_depth if request.max_depth is not None else settings.max_depth_default
 
+    robots = RobotsChecker(settings=settings)
+    if not robots.can_fetch(normalized_url):
+        raise RobotsDisallowedError(
+            f"Crawl disallowed by robots.txt: {normalized_url}",
+            url=normalized_url,
+        )
+
+    job_id = repository.create_job(normalized_url, max_pages=max_pages)
+    background_tasks.add_task(
+        run_crawl_job,
+        job_id,
+        settings=settings,
+        max_depth=max_depth,
+    )
+
     logger.info(
-        "site crawl started",
+        "site crawl job queued",
         extra={
-            "event": "site_crawl_started",
-            "url": url,
+            "event": "site_crawl_job_queued",
+            "job_id": job_id,
+            "url": normalized_url,
             "max_pages": max_pages,
             "max_depth": max_depth,
         },
     )
 
-    result = crawl_site(
-        seed_url=url,
-        max_pages=max_pages,
-        max_depth=max_depth,
-        settings=settings,
-    )
-    response = to_site_crawl_response(result)
+    return to_site_crawl_job_response(job_id, normalized_url)
 
-    logger.info(
-        "site crawl completed",
-        extra={
-            "event": "site_crawl_completed",
-            "url": result.seed_url,
-            "page_count": result.stats.pages_crawled,
-        },
-    )
 
-    return response
+@router.get(
+    "/crawl/site/{job_id}",
+    response_model=SiteCrawlJobStatusResponse,
+    response_model_exclude_none=True,
+)
+def get_crawl_job_status(
+    job_id: str,
+    include_full_text: bool = False,
+    repository: CrawlJobRepository = Depends(get_crawl_job_repository),
+) -> SiteCrawlJobStatusResponse:
+    result = repository.get_job_with_pages(job_id)
+    if result is None:
+        raise JobNotFoundError(f"Crawl job not found: {job_id}", job_id=job_id)
+
+    job, pages = result
+    return to_site_crawl_job_status_response(
+        job,
+        pages=pages,
+        include_full_text=include_full_text,
+    )

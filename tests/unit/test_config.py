@@ -22,6 +22,8 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
         "MAX_PAGES_LIMIT",
         "MAX_DEPTH_DEFAULT",
         "RESPECT_ROBOTS_TXT",
+        "CRAWL_PRIORITIES_FILE",
+        "DATABASE_PATH",
         "LOG_LEVEL",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -35,6 +37,8 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.max_pages_limit == 50
     assert settings.max_depth_default == 2
     assert settings.respect_robots_txt is True
+    assert settings.crawl_priorities_file == "config/crawl_priorities.yaml"
+    assert settings.database_path == "data/gtm_research.db"
     assert settings.log_level == "INFO"
 
 

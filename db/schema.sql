@@ -1,0 +1,28 @@
+CREATE TABLE IF NOT EXISTS crawl_jobs (
+    id TEXT PRIMARY KEY,
+    seed_url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    max_pages INTEGER NOT NULL,
+    stopped_reason TEXT,
+    stats TEXT,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS crawled_pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    final_url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    text_preview TEXT NOT NULL DEFAULT '',
+    text_length INTEGER NOT NULL,
+    priority_score INTEGER NOT NULL DEFAULT 0,
+    depth INTEGER NOT NULL,
+    status_code INTEGER NOT NULL,
+    fetched_at TEXT NOT NULL,
+    FOREIGN KEY (job_id) REFERENCES crawl_jobs(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_crawled_pages_job_id ON crawled_pages(job_id);

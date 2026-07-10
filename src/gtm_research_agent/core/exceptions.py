@@ -21,3 +21,11 @@ class RobotsDisallowedError(Exception):
     def __init__(self, message: str, url: str | None = None):
         self.url = url
         super().__init__(message)
+
+
+class JobNotFoundError(Exception):
+    """Raised when a crawl job ID does not exist in persistence."""
+
+    def __init__(self, message: str, job_id: str | None = None):
+        self.job_id = job_id
+        super().__init__(message)

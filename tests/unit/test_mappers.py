@@ -1,7 +1,20 @@
 from datetime import UTC, datetime
 
-from gtm_research_agent.api.mappers import to_site_crawl_response
+from gtm_research_agent.api.mappers import (
+    to_site_crawl_job_response,
+    to_site_crawl_job_status_response,
+    to_site_crawl_response,
+)
+from gtm_research_agent.db.repository import (
+    JOB_STATUS_COMPLETE,
+    JOB_STATUS_FAILED,
+    JOB_STATUS_QUEUED,
+    JOB_STATUS_RUNNING,
+    CrawlJobRecord,
+    CrawledPageRecord,
+)
 from gtm_research_agent.services.crawler.site_crawler import (
+    STOPPED_QUEUE_EXHAUSTED,
     CrawledPage,
     SiteCrawlResult,
     SiteCrawlStats,
@@ -15,10 +28,13 @@ def test_to_site_crawl_response_maps_empty_pages():
         pages=[],
         stats=SiteCrawlStats(
             pages_crawled=0,
+            pages_discovered=1,
             pages_skipped_robots=1,
+            pages_skipped_excluded=0,
             pages_skipped_duplicate=0,
             fetch_errors=0,
         ),
+        stopped_reason=STOPPED_QUEUE_EXHAUSTED,
         completed_at=completed_at,
     )
 
@@ -26,7 +42,9 @@ def test_to_site_crawl_response_maps_empty_pages():
 
     assert response.pages == []
     assert response.stats.pages_crawled == 0
+    assert response.stats.pages_discovered == 1
     assert response.stats.pages_skipped_robots == 1
+    assert response.stopped_reason == STOPPED_QUEUE_EXHAUSTED
 
 
 def test_to_site_crawl_response_preserves_page_order():
@@ -40,8 +58,10 @@ def test_to_site_crawl_response_preserves_page_order():
                 final_url="https://example.com/",
                 status_code=200,
                 title="Home",
+                text="Home About Product Private",
                 text_preview="Home",
-                text_length=4,
+                text_length=len("Home About Product Private"),
+                priority_score=100,
                 depth=0,
                 fetched_at=fetched_at,
             ),
@@ -50,22 +70,176 @@ def test_to_site_crawl_response_preserves_page_order():
                 final_url="https://example.com/about",
                 status_code=200,
                 title="About",
+                text="About Product About page content",
                 text_preview="About",
-                text_length=5,
+                text_length=len("About Product About page content"),
+                priority_score=50,
                 depth=1,
                 fetched_at=fetched_at,
             ),
         ],
         stats=SiteCrawlStats(
             pages_crawled=2,
+            pages_discovered=4,
             pages_skipped_robots=0,
+            pages_skipped_excluded=0,
             pages_skipped_duplicate=0,
             fetch_errors=1,
         ),
+        stopped_reason=STOPPED_QUEUE_EXHAUSTED,
         completed_at=completed_at,
     )
 
     response = to_site_crawl_response(result)
 
     assert [page.title for page in response.pages] == ["Home", "About"]
+    assert response.pages[0].priority_score == 100
     assert response.stats.fetch_errors == 1
+    assert response.pages[0].text is None
+    assert "text" not in response.model_dump(exclude_none=True)["pages"][0]
+
+
+def test_to_site_crawl_response_omits_full_text():
+    fetched_at = datetime(2026, 7, 7, 12, 0, 0, tzinfo=UTC)
+    long_text = "word " * 100
+    result = SiteCrawlResult(
+        seed_url="https://example.com/",
+        pages=[
+            CrawledPage(
+                url="https://example.com/pricing",
+                final_url="https://example.com/pricing",
+                status_code=200,
+                title="Pricing",
+                text=long_text,
+                text_preview=f"{long_text[:200]}...",
+                text_length=len(long_text),
+                priority_score=95,
+                depth=1,
+                fetched_at=fetched_at,
+            )
+        ],
+        stats=SiteCrawlStats(
+            pages_crawled=1,
+            pages_discovered=1,
+            pages_skipped_robots=0,
+            pages_skipped_excluded=0,
+            pages_skipped_duplicate=0,
+            fetch_errors=0,
+        ),
+        stopped_reason=STOPPED_QUEUE_EXHAUSTED,
+        completed_at=fetched_at,
+    )
+
+    response = to_site_crawl_response(result)
+
+    assert response.pages[0].text_preview.endswith("...")
+    assert response.pages[0].text_length == len(long_text)
+    assert response.pages[0].priority_score == 95
+    assert response.pages[0].text is None
+    assert "text" not in response.model_dump(exclude_none=True)["pages"][0]
+
+
+def _sample_job(*, status: str = JOB_STATUS_QUEUED, stats: dict | None = None) -> CrawlJobRecord:
+    return CrawlJobRecord(
+        id="job-123",
+        seed_url="https://example.com/",
+        status=status,
+        max_pages=30,
+        stopped_reason=None,
+        stats=stats,
+        created_at=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
+        completed_at=None,
+    )
+
+
+def _sample_page_record() -> CrawledPageRecord:
+    return CrawledPageRecord(
+        id=1,
+        job_id="job-123",
+        url="https://example.com/pricing",
+        final_url="https://example.com/pricing",
+        title="Pricing",
+        text="Full pricing text stored in SQLite",
+        text_preview="Full pricing...",
+        text_length=33,
+        priority_score=95,
+        depth=1,
+        status_code=200,
+        fetched_at=datetime(2026, 7, 10, 12, 1, tzinfo=UTC),
+    )
+
+
+def test_to_site_crawl_job_response_maps_created_job():
+    response = to_site_crawl_job_response("job-123", "https://example.com/")
+
+    assert response.job_id == "job-123"
+    assert response.status == "queued"
+    assert response.seed_url == "https://example.com/"
+
+
+def test_to_site_crawl_job_status_response_maps_running_job():
+    response = to_site_crawl_job_status_response(_sample_job(status=JOB_STATUS_RUNNING))
+
+    assert response.status == "running"
+    assert response.max_pages == 30
+    assert response.pages_crawled == 0
+    assert response.pages is None
+    assert response.stats is None
+    assert response.detail is None
+
+
+def test_to_site_crawl_job_status_response_maps_complete_job():
+    completed_at = datetime(2026, 7, 10, 12, 5, tzinfo=UTC)
+    job = CrawlJobRecord(
+        id="job-123",
+        seed_url="https://example.com/",
+        status=JOB_STATUS_COMPLETE,
+        max_pages=30,
+        stopped_reason="page_budget_reached",
+        stats={
+            "pages_crawled": 2,
+            "pages_discovered": 10,
+            "pages_skipped_robots": 1,
+            "pages_skipped_excluded": 2,
+            "pages_skipped_duplicate": 1,
+            "fetch_errors": 0,
+        },
+        created_at=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
+        completed_at=completed_at,
+    )
+
+    response = to_site_crawl_job_status_response(job, pages=[_sample_page_record()])
+
+    assert response.status == "complete"
+    assert response.pages_crawled == 2
+    assert response.stopped_reason == "page_budget_reached"
+    assert response.stats is not None
+    assert response.stats.pages_discovered == 10
+    assert len(response.pages) == 1
+    assert response.pages[0].title == "Pricing"
+    assert response.pages[0].text is None
+    assert "text" not in response.model_dump(exclude_none=True)["pages"][0]
+    assert response.completed_at == completed_at
+
+
+def test_to_site_crawl_job_status_response_maps_failed_job():
+    completed_at = datetime(2026, 7, 10, 12, 2, tzinfo=UTC)
+    job = CrawlJobRecord(
+        id="job-123",
+        seed_url="https://example.com/",
+        status=JOB_STATUS_FAILED,
+        max_pages=30,
+        stopped_reason=None,
+        stats={"error": "network partition"},
+        created_at=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
+        completed_at=completed_at,
+    )
+
+    response = to_site_crawl_job_status_response(job)
+
+    assert response.status == "failed"
+    assert response.detail == "network partition"
+    assert response.pages is None
+    assert response.stats is None
+    assert response.completed_at == completed_at
+

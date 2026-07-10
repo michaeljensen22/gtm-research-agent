@@ -1,4 +1,9 @@
-from gtm_research_agent.core.exceptions import FetchError, PageTooLargeError, RobotsDisallowedError
+from gtm_research_agent.core.exceptions import (
+    FetchError,
+    JobNotFoundError,
+    PageTooLargeError,
+    RobotsDisallowedError,
+)
 
 
 def test_fetch_error_stores_url():
@@ -26,3 +31,10 @@ def test_robots_disallowed_error_stores_url():
     )
 
     assert exc.url == "https://example.com/private/secret"
+
+
+def test_job_not_found_error_stores_job_id():
+    exc = JobNotFoundError("Crawl job not found: job-123", job_id="job-123")
+
+    assert str(exc) == "Crawl job not found: job-123"
+    assert exc.job_id == "job-123"

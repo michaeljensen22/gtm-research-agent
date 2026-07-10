@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from gtm_research_agent.core.error_handlers import register_exception_handlers
-from gtm_research_agent.core.exceptions import FetchError, PageTooLargeError, RobotsDisallowedError
+from gtm_research_agent.core.exceptions import FetchError, JobNotFoundError, PageTooLargeError, RobotsDisallowedError
 from gtm_research_agent.core.logging import JsonFormatter
 
 
@@ -31,6 +31,10 @@ def _build_test_app() -> FastAPI:
             "Crawl disallowed by robots.txt: https://example.com/private/secret",
             url="https://example.com/private/secret",
         )
+
+    @app.get("/job-not-found")
+    def raise_job_not_found() -> None:
+        raise JobNotFoundError("Crawl job not found: job-123", job_id="job-123")
 
     return app
 
@@ -65,6 +69,16 @@ def test_robots_disallowed_handler_returns_403_with_url():
     assert response.json() == {
         "detail": "Crawl disallowed by robots.txt: https://example.com/private/secret",
         "url": "https://example.com/private/secret",
+    }
+
+
+def test_job_not_found_handler_returns_404_with_job_id():
+    response = client.get("/job-not-found")
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "detail": "Crawl job not found: job-123",
+        "job_id": "job-123",
     }
 
 
