@@ -26,3 +26,18 @@ CREATE TABLE IF NOT EXISTS crawled_pages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_crawled_pages_job_id ON crawled_pages(job_id);
+
+CREATE TABLE IF NOT EXISTS analysis_jobs (
+    id TEXT PRIMARY KEY,
+    crawl_job_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    report TEXT,
+    error_message TEXT,
+    model TEXT,
+    page_count INTEGER,
+    created_at TEXT NOT NULL,
+    completed_at TEXT,
+    FOREIGN KEY (crawl_job_id) REFERENCES crawl_jobs(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_analysis_jobs_crawl_job_id ON analysis_jobs(crawl_job_id);

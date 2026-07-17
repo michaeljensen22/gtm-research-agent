@@ -1,6 +1,6 @@
 # GTM Research Agent
 
-A FastAPI service that crawls company websites and builds a **prioritized site index** for GTM research. Sprint 1 added single-page crawl; Sprint 2 added multi-page discovery; Sprint 3 adds priority scoring, SQLite persistence, and async crawl jobs.
+A FastAPI service that crawls company websites, builds a **prioritized site index**, and runs **LLM analysis** for GTM research. Sprint 1 added single-page crawl; Sprint 2 added multi-page discovery; Sprint 3 added priority scoring, SQLite persistence, and async crawl jobs; Sprint 4 adds structured company analysis from stored crawl data — no re-crawl required.
 
 ## What it does
 
@@ -27,10 +27,22 @@ Sprint 3 crawls high-signal GTM pages first (pricing, about, product) under a pa
 
 **Operator-tunable strategy** lives in `config/crawl_priorities.yaml` (weights, excludes, English/US locale rules). Not per-request API input.
 
+### LLM company analysis — `POST /research/analyze/{crawl_job_id}` (async job)
+
+After a site crawl completes, submit the **crawl job ID** to generate a structured GTM research report. The analyzer reads the highest-priority stored pages (full text from SQLite) and returns:
+
+- **Company summary** — what the company does
+- **Positioning** — how they position in the market
+- **ICP** — ideal customer profile
+- **Pain points** — problems they solve for buyers
+
+Requires `MODEL_API_KEY` in `.env` (Meta Muse Spark via Meta Model API). Prompt strategy is tunable in `config/analysis_prompt.yaml`.
+
 ## Requirements
 
 - Python 3.14+
 - [uv](https://github.com/astral-sh/uv) (recommended)
+- Meta Model API key from [dev.meta.ai](https://dev.meta.ai) (for analysis endpoints only; OpenAI also supported)
 
 ## Setup
 
@@ -38,10 +50,23 @@ Sprint 3 crawls high-signal GTM pages first (pricing, about, product) under a pa
 git clone https://github.com/michaeljensen22/gtm-research-agent.git
 cd gtm-research-agent
 uv sync --extra dev
-cp .env.example .env   # optional — defaults work out of the box
+cp .env.example .env
 ```
 
+Add your Meta Model API key to `.env`:
+
+```
+LLM_PROVIDER=meta
+MODEL_API_KEY=your-key-from-dev.meta.ai
+```
+
+Get a key at [dev.meta.ai](https://dev.meta.ai) — new accounts receive $20 in free credits.
+
+To use OpenAI instead, set `LLM_PROVIDER=openai` and `OPENAI_API_KEY=sk-...`.
+
 On first startup the app creates `data/gtm_research.db` automatically.
+
+**Learning guide:** After you run crawl → analyze once, read [docs/GTM_RESEARCH_WORKFLOW_GUIDE.md](docs/GTM_RESEARCH_WORKFLOW_GUIDE.md) for a step-by-step walkthrough, architecture diagrams, and interview framing.
 
 ## Run the server
 
@@ -59,7 +84,7 @@ Wait for:
 INFO:     Application startup complete.
 ```
 
-**Terminal 2 — submit and poll crawls** (examples below).
+**Terminal 2 — submit and poll crawls/analysis** (examples below).
 
 Interactive API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
@@ -70,7 +95,9 @@ Interactive API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 | `GET` | `/health` | Health check |
 | `POST` | `/research/crawl` | Crawl a single page (sync, returns 200) |
 | `POST` | `/research/crawl/site` | Start a prioritized site crawl job (async, returns 202) |
-| `GET` | `/research/crawl/site/{job_id}` | Poll job status and results |
+| `GET` | `/research/crawl/site/{job_id}` | Poll crawl job status and results |
+| `POST` | `/research/analyze/{crawl_job_id}` | Start LLM analysis on a completed crawl (async, returns 202) |
+| `GET` | `/research/analyze/{job_id}` | Poll analysis job status and report |
 
 ## Example: single-page crawl
 
@@ -176,6 +203,58 @@ curl -sS "http://localhost:8000/research/crawl/site/{job_id}?include_full_text=t
 
 Each page then includes a `text` field with the full body (can be large).
 
+## Example: LLM analysis (submit + poll)
+
+Analysis requires a **completed** crawl job. Use the `job_id` from the crawl step above.
+
+### Step 1 — Submit analysis job
+
+```bash
+curl -sS -X POST "http://localhost:8000/research/analyze/{crawl_job_id}" \
+  | python3 -m json.tool
+```
+
+Example response (`202 Accepted`):
+
+```json
+{
+  "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "status": "queued",
+  "crawl_job_id": "69014e78-09f5-4c2b-87c3-e3a27403e190"
+}
+```
+
+### Step 2 — Poll until complete
+
+```bash
+curl -sS "http://localhost:8000/research/analyze/{job_id}" \
+  | python3 -m json.tool
+```
+
+When complete:
+
+```json
+{
+  "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "status": "complete",
+  "crawl_job_id": "69014e78-09f5-4c2b-87c3-e3a27403e190",
+  "report": {
+    "company_summary": "Acme Corp builds workflow automation for revenue teams.",
+    "positioning": "The fastest way for RevOps to automate GTM workflows.",
+    "icp": "Mid-market B2B SaaS companies with dedicated RevOps or sales ops teams.",
+    "pain_points": [
+      "Manual account research slows outbound",
+      "Disconnected tools between marketing and sales"
+    ]
+  },
+  "model": "muse-spark-1.1",
+  "page_count": 8,
+  "completed_at": "2026-07-16T22:00:30Z"
+}
+```
+
+The analyzer selects up to `LLM_MAX_PAGES_FOR_ANALYSIS` pages by priority score (pricing, about, product first).
+
 ## Tuning crawl strategy
 
 Edit `config/crawl_priorities.yaml` — no code changes required.
@@ -197,17 +276,25 @@ exclude_patterns:
 
 Point to a different file via `CRAWL_PRIORITIES_FILE` in `.env`.
 
+## Tuning analysis prompts
+
+Edit `config/analysis_prompt.yaml` to change system instructions and the user prompt template. The template must include `{seed_url}` and `{pages_content}` placeholders.
+
+Point to a different file via `ANALYSIS_PROMPT_FILE` in `.env`.
+
 ## Error responses
 
 | Status | When | Response fields |
 |---|---|---|
 | `422` | Invalid URL or bad request body | `detail` |
 | `403` | Seed URL blocked by `robots.txt` | `detail`, `url` |
-| `404` | Job ID not found on poll | `detail`, `job_id` |
+| `404` | Crawl or analysis job ID not found | `detail`, `job_id` |
+| `409` | Analysis requested before crawl completes | `detail`, `job_id`, `status` |
 | `413` | Page exceeds size limit | `detail`, `url`, `size_bytes` (single-page crawl) |
-| `502` | Could not reach the site | `detail`, `url` (single-page crawl) |
+| `502` | Could not reach the site or LLM provider error | `detail`, `url` (single-page crawl) |
+| `503` | LLM API key not configured (`MODEL_API_KEY` or `OPENAI_API_KEY`) | `detail` |
 
-**Job failures** return `200` on poll with `"status": "failed"` and a `detail` message — the job existed but the crawl crashed.
+**Job failures** return `200` on poll with `"status": "failed"` and a `detail` message — the job existed but the work crashed.
 
 **Page fetch errors** during a site crawl do not fail the job. Check `stats.fetch_errors` in the completed result.
 
@@ -217,11 +304,15 @@ The server emits JSON log lines to stdout. Key job lifecycle events:
 
 | Event | When |
 |---|---|
-| `site_crawl_job_queued` | POST accepted |
-| `crawl_job_started` | Background runner begins |
-| `crawl_job_completed` | Job finished successfully |
-| `crawl_job_failed` | Job crashed |
-| `crawl_job_lookup_missing` | Poll for unknown job ID |
+| `site_crawl_job_queued` | Crawl POST accepted |
+| `crawl_job_started` | Crawl background runner begins |
+| `crawl_job_completed` | Crawl finished successfully |
+| `crawl_job_failed` | Crawl crashed |
+| `analysis_job_queued` | Analysis POST accepted |
+| `analysis_job_started` | Analysis background runner begins |
+| `analysis_job_completed` | Analysis finished successfully |
+| `analysis_job_failed` | Analysis crashed (LLM error, no pages, etc.) |
+| `llm_completion_succeeded` | LLM provider returned a response |
 
 Set `LOG_LEVEL=DEBUG` in `.env` for more detail.
 
@@ -235,7 +326,8 @@ uv run pytest
 
 ```
 config/
-└── crawl_priorities.yaml       # Operator-tunable URL weights and excludes
+├── crawl_priorities.yaml       # Operator-tunable URL weights and excludes
+└── analysis_prompt.yaml        # LLM prompt template for GTM analysis
 
 db/
 └── schema.sql                  # SQLite table definitions
@@ -245,18 +337,20 @@ src/gtm_research_agent/
 ├── api/
 │   ├── routes/
 │   │   ├── health.py
-│   │   └── research.py         # Crawl + job endpoints
+│   │   └── research.py         # Crawl + analysis endpoints
 │   ├── dependencies.py
 │   └── mappers.py
 ├── core/
 │   ├── config.py
-│   ├── priority_config.py      # YAML strategy loader
+│   ├── priority_config.py      # Crawl YAML strategy loader
+│   ├── analysis_prompt_config.py
 │   ├── exceptions.py
 │   ├── error_handlers.py
 │   └── logging.py
 ├── db/
-│   └── repository.py           # crawl_jobs + crawled_pages persistence
+│   └── repository.py           # crawl_jobs, crawled_pages, analysis_jobs
 ├── models/
+│   ├── analysis.py             # AnalysisReport domain schema
 │   ├── requests.py
 │   └── responses.py
 └── services/
@@ -268,8 +362,14 @@ src/gtm_research_agent/
     │   ├── sitemap.py
     │   ├── url_scorer.py
     │   └── site_crawler.py       # Priority-queue orchestrator
+    ├── analysis/
+    │   ├── page_selector.py      # Top-N pages by priority score
+    │   └── analyzer.py           # Prompt build + LLM call + JSON parse
+    ├── llm/
+    │   └── client.py             # LLM provider wrapper (Meta / OpenAI)
     └── jobs/
-        └── crawl_job_runner.py   # Async job lifecycle
+        ├── crawl_job_runner.py   # Async crawl lifecycle
+        └── analysis_job_runner.py
 
 tests/
 ├── unit/
@@ -290,15 +390,29 @@ tests/
 | `RESPECT_ROBOTS_TXT` | `true` | Whether to check robots.txt before fetching |
 | `CRAWL_PRIORITIES_FILE` | `config/crawl_priorities.yaml` | Path to crawl strategy config |
 | `DATABASE_PATH` | `data/gtm_research.db` | SQLite database file path |
+| `LLM_PROVIDER` | `meta` | LLM backend: `meta` (Muse Spark) or `openai` |
+| `MODEL_API_KEY` | *(empty)* | Meta Model API key — required when `LLM_PROVIDER=meta` |
+| `META_MODEL_API_BASE_URL` | `https://api.meta.ai/v1` | Meta Model API base URL |
+| `OPENAI_API_KEY` | *(empty)* | Required when `LLM_PROVIDER=openai` |
+| `LLM_MODEL` | `muse-spark-1.1` | Model ID for the configured provider |
+| `LLM_TIMEOUT_SECONDS` | `60.0` | Timeout for LLM requests |
+| `LLM_MAX_PAGES_FOR_ANALYSIS` | `10` | Max crawl pages sent to the LLM |
+| `ANALYSIS_PROMPT_FILE` | `config/analysis_prompt.yaml` | Path to analysis prompt template |
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, etc.) |
 
 ## Architecture
 
-Dependencies flow inward: `api/` → `services/` + `db/` → external HTTP.
+Dependencies flow inward: `api/` → `services/` + `db/` → external HTTP / LLM APIs.
+
+```
+Crawl:   POST /crawl/site  →  crawl_job_runner  →  site_crawler  →  SQLite
+Analyze: POST /analyze/{crawl_job_id}  →  analysis_job_runner  →  page_selector + analyzer  →  SQLite
+```
 
 - **Routes** validate input, create jobs, schedule background work, map results to responses
-- **Job runner** orchestrates crawl lifecycle in SQLite (`queued` → `running` → `complete`/`failed`)
-- **Site crawler** uses a priority queue (not BFS) driven by `crawl_priorities.yaml`
+- **Job runners** orchestrate lifecycle in SQLite (`queued` → `running` → `complete`/`failed`)
+- **Page selector** picks highest-priority stored pages — no re-crawl for analysis
+- **Analyzer** builds prompts from YAML template, calls the configured LLM, parses structured JSON
 - **Repository** isolates SQL from HTTP and business logic
 - **Domain exceptions** are translated to HTTP at the app boundary
 
@@ -306,6 +420,4 @@ Dependencies flow inward: `api/` → `services/` + `db/` → external HTTP.
 
 ## What's next
 
-**Sprint 4: LLM analysis** — read stored pages from SQLite (by priority score), summarize company positioning, ICP, and pain points. No re-crawl required.
-
-Intentionally deferred: transcript analysis, messaging generation, Postgres, distributed task queues.
+Intentionally deferred: transcript analysis, outbound messaging generation, Postgres, distributed task queues, agentic tool-calling loops.

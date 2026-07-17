@@ -1,16 +1,34 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, status
 
-from gtm_research_agent.api.dependencies import get_app_settings, get_crawl_job_repository
+from gtm_research_agent.api.dependencies import (
+    get_analysis_job_repository,
+    get_app_settings,
+    get_crawl_job_repository,
+)
 from gtm_research_agent.api.mappers import (
+    to_analysis_job_response,
+    to_analysis_job_status_response,
     to_site_crawl_job_response,
     to_site_crawl_job_status_response,
 )
 from gtm_research_agent.core.config import Settings
-from gtm_research_agent.core.exceptions import JobNotFoundError, RobotsDisallowedError
+from gtm_research_agent.core.exceptions import (
+    AnalysisJobNotFoundError,
+    CrawlJobNotReadyError,
+    JobNotFoundError,
+    LLMConfigurationError,
+    RobotsDisallowedError,
+)
 from gtm_research_agent.core.logging import get_logger
-from gtm_research_agent.db.repository import CrawlJobRepository
+from gtm_research_agent.db.repository import (
+    JOB_STATUS_COMPLETE,
+    AnalysisJobRepository,
+    CrawlJobRepository,
+)
 from gtm_research_agent.models.requests import CrawlRequest, SiteCrawlRequest
 from gtm_research_agent.models.responses import (
+    AnalysisJobResponse,
+    AnalysisJobStatusResponse,
     CrawlResponse,
     SiteCrawlJobResponse,
     SiteCrawlJobStatusResponse,
@@ -19,6 +37,7 @@ from gtm_research_agent.services.crawler.extractor import extract_page_content
 from gtm_research_agent.services.crawler.fetcher import fetch_url
 from gtm_research_agent.services.crawler.link_extractor import normalize_url
 from gtm_research_agent.services.crawler.robots import RobotsChecker
+from gtm_research_agent.services.jobs.analysis_job_runner import run_analysis_job
 from gtm_research_agent.services.jobs.crawl_job_runner import run_crawl_job
 
 router = APIRouter(prefix="/research", tags=["research"])
@@ -124,3 +143,64 @@ def get_crawl_job_status(
         pages=pages,
         include_full_text=include_full_text,
     )
+
+
+@router.post(
+    "/analyze/{crawl_job_id}",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=AnalysisJobResponse,
+)
+def analyze_crawl_job(
+    crawl_job_id: str,
+    background_tasks: BackgroundTasks,
+    settings: Settings = Depends(get_app_settings),
+    crawl_repository: CrawlJobRepository = Depends(get_crawl_job_repository),
+    analysis_repository: AnalysisJobRepository = Depends(get_analysis_job_repository),
+) -> AnalysisJobResponse:
+    crawl_job = crawl_repository.get_job(crawl_job_id)
+    if crawl_job is None:
+        raise JobNotFoundError(f"Crawl job not found: {crawl_job_id}", job_id=crawl_job_id)
+
+    if crawl_job.status != JOB_STATUS_COMPLETE:
+        raise CrawlJobNotReadyError(
+            f"Crawl job is not ready for analysis: status={crawl_job.status}",
+            job_id=crawl_job_id,
+            status=crawl_job.status,
+        )
+
+    if not settings.is_llm_configured():
+        raise LLMConfigurationError(f"{settings.llm_api_key_env_var()} is not configured")
+
+    job_id = analysis_repository.create_job(crawl_job_id)
+    background_tasks.add_task(
+        run_analysis_job,
+        job_id,
+        settings=settings,
+    )
+
+    logger.info(
+        "analysis job queued",
+        extra={
+            "event": "analysis_job_queued",
+            "job_id": job_id,
+            "crawl_job_id": crawl_job_id,
+        },
+    )
+
+    return to_analysis_job_response(job_id, crawl_job_id)
+
+
+@router.get(
+    "/analyze/{job_id}",
+    response_model=AnalysisJobStatusResponse,
+    response_model_exclude_none=True,
+)
+def get_analysis_job_status(
+    job_id: str,
+    analysis_repository: AnalysisJobRepository = Depends(get_analysis_job_repository),
+) -> AnalysisJobStatusResponse:
+    job = analysis_repository.get_job(job_id)
+    if job is None:
+        raise AnalysisJobNotFoundError(f"Analysis job not found: {job_id}", job_id=job_id)
+
+    return to_analysis_job_status_response(job)

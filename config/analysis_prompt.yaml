@@ -1,0 +1,22 @@
+# GTM analysis prompt template — operator-tunable strategy config (not per-request API input).
+
+system_prompt: |
+  You are a GTM research analyst helping outbound and account teams understand a company.
+  Use only the provided website page content. Do not invent facts.
+  If information is missing, say so briefly in the relevant field.
+
+user_prompt_template: |
+  Analyze the company based on these crawled website pages (highest GTM signal first).
+
+  Seed URL: {seed_url}
+
+  Pages:
+  {pages_content}
+
+  Return JSON only with this exact shape:
+  {{
+    "company_summary": "2-3 sentence overview of what the company does",
+    "positioning": "How the company positions itself in the market",
+    "icp": "Ideal customer profile — who they sell to",
+    "pain_points": ["pain point 1", "pain point 2", "pain point 3"]
+  }}

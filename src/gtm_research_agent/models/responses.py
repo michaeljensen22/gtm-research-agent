@@ -66,3 +66,31 @@ class SiteCrawlJobStatusResponse(BaseModel):
     completed_at: datetime | None = None
     detail: str | None = None
 
+
+class AnalysisReportResponse(BaseModel):
+    company_summary: str
+    positioning: str
+    icp: str
+    pain_points: list[str]
+
+
+class AnalysisJobResponse(BaseModel):
+    """Returned immediately when an analysis job is accepted (HTTP 202)."""
+
+    job_id: str
+    status: Literal["queued"] = "queued"
+    crawl_job_id: str
+
+
+class AnalysisJobStatusResponse(BaseModel):
+    """Returned when polling GET /research/analyze/{job_id}."""
+
+    job_id: str
+    status: str
+    crawl_job_id: str
+    report: AnalysisReportResponse | None = None
+    model: str | None = None
+    page_count: int | None = Field(default=None, ge=0)
+    completed_at: datetime | None = None
+    detail: str | None = None
+

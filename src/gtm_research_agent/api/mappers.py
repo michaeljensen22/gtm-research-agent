@@ -1,10 +1,15 @@
 from gtm_research_agent.db.repository import (
     JOB_STATUS_COMPLETE,
     JOB_STATUS_FAILED,
+    AnalysisJobRecord,
     CrawlJobRecord,
     CrawledPageRecord,
 )
+from gtm_research_agent.models.analysis import AnalysisReport
 from gtm_research_agent.models.responses import (
+    AnalysisJobResponse,
+    AnalysisJobStatusResponse,
+    AnalysisReportResponse,
     CrawledPageResponse,
     SiteCrawlJobResponse,
     SiteCrawlJobStatusResponse,
@@ -129,3 +134,47 @@ def _failed_job_detail(job: CrawlJobRecord) -> str:
     if job.stats and "error" in job.stats:
         return str(job.stats["error"])
     return "Crawl job failed"
+
+
+def to_analysis_job_response(job_id: str, crawl_job_id: str) -> AnalysisJobResponse:
+    return AnalysisJobResponse(
+        job_id=job_id,
+        crawl_job_id=crawl_job_id,
+    )
+
+
+def to_analysis_job_status_response(job: AnalysisJobRecord) -> AnalysisJobStatusResponse:
+    response = AnalysisJobStatusResponse(
+        job_id=job.id,
+        status=job.status,
+        crawl_job_id=job.crawl_job_id,
+    )
+
+    if job.status == JOB_STATUS_FAILED:
+        return response.model_copy(
+            update={
+                "detail": job.error_message or "Analysis job failed",
+                "completed_at": job.completed_at,
+            }
+        )
+
+    if job.status == JOB_STATUS_COMPLETE and job.report is not None:
+        return response.model_copy(
+            update={
+                "report": _analysis_report_to_response(job.report),
+                "model": job.model,
+                "page_count": job.page_count,
+                "completed_at": job.completed_at,
+            }
+        )
+
+    return response
+
+
+def _analysis_report_to_response(report: AnalysisReport) -> AnalysisReportResponse:
+    return AnalysisReportResponse(
+        company_summary=report.company_summary,
+        positioning=report.positioning,
+        icp=report.icp,
+        pain_points=report.pain_points,
+    )

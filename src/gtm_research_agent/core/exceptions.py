@@ -29,3 +29,34 @@ class JobNotFoundError(Exception):
     def __init__(self, message: str, job_id: str | None = None):
         self.job_id = job_id
         super().__init__(message)
+
+
+class AnalysisJobNotFoundError(Exception):
+    """Raised when an analysis job ID does not exist in persistence."""
+
+    def __init__(self, message: str, job_id: str | None = None):
+        self.job_id = job_id
+        super().__init__(message)
+
+
+class CrawlJobNotReadyError(Exception):
+    """Raised when a crawl job is not complete enough for analysis."""
+
+    def __init__(self, message: str, job_id: str | None = None, status: str | None = None):
+        self.job_id = job_id
+        self.status = status
+        super().__init__(message)
+
+
+class LLMConfigurationError(Exception):
+    """Raised when LLM settings are missing or invalid."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+
+
+class LLMError(Exception):
+    """Raised when an LLM provider request fails."""
+
+    def __init__(self, message: str):
+        super().__init__(message)

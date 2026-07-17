@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
 
 from gtm_research_agent.api.mappers import (
+    to_analysis_job_response,
+    to_analysis_job_status_response,
     to_site_crawl_job_response,
     to_site_crawl_job_status_response,
     to_site_crawl_response,
@@ -10,9 +12,11 @@ from gtm_research_agent.db.repository import (
     JOB_STATUS_FAILED,
     JOB_STATUS_QUEUED,
     JOB_STATUS_RUNNING,
+    AnalysisJobRecord,
     CrawlJobRecord,
     CrawledPageRecord,
 )
+from gtm_research_agent.models.analysis import AnalysisReport
 from gtm_research_agent.services.crawler.site_crawler import (
     STOPPED_QUEUE_EXHAUSTED,
     CrawledPage,
@@ -243,3 +247,61 @@ def test_to_site_crawl_job_status_response_maps_failed_job():
     assert response.stats is None
     assert response.completed_at == completed_at
 
+
+def test_to_analysis_job_response_maps_created_job():
+    response = to_analysis_job_response("analysis-123", "crawl-456")
+
+    assert response.job_id == "analysis-123"
+    assert response.status == "queued"
+    assert response.crawl_job_id == "crawl-456"
+
+
+def test_to_analysis_job_status_response_maps_complete_job():
+    completed_at = datetime(2026, 7, 16, 20, 5, tzinfo=UTC)
+    job = AnalysisJobRecord(
+        id="analysis-123",
+        crawl_job_id="crawl-456",
+        status=JOB_STATUS_COMPLETE,
+        report=AnalysisReport(
+            company_summary="Summary",
+            positioning="Positioning",
+            icp="ICP",
+            pain_points=["Pain A"],
+        ),
+        error_message=None,
+        model="gpt-4o-mini",
+        page_count=3,
+        created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
+        completed_at=completed_at,
+    )
+
+    response = to_analysis_job_status_response(job)
+
+    assert response.status == "complete"
+    assert response.report is not None
+    assert response.report.company_summary == "Summary"
+    assert response.page_count == 3
+    assert response.model == "gpt-4o-mini"
+    assert response.completed_at == completed_at
+
+
+def test_to_analysis_job_status_response_maps_failed_job():
+    completed_at = datetime(2026, 7, 16, 20, 2, tzinfo=UTC)
+    job = AnalysisJobRecord(
+        id="analysis-123",
+        crawl_job_id="crawl-456",
+        status=JOB_STATUS_FAILED,
+        report=None,
+        error_message="LLM request timed out",
+        model=None,
+        page_count=None,
+        created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
+        completed_at=completed_at,
+    )
+
+    response = to_analysis_job_status_response(job)
+
+    assert response.status == "failed"
+    assert response.detail == "LLM request timed out"
+    assert response.report is None
+    assert response.completed_at == completed_at

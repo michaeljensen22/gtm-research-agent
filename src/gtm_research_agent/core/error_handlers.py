@@ -2,8 +2,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from gtm_research_agent.core.exceptions import (
+    AnalysisJobNotFoundError,
+    CrawlJobNotReadyError,
     FetchError,
     JobNotFoundError,
+    LLMConfigurationError,
+    LLMError,
     PageTooLargeError,
     RobotsDisallowedError,
 )
@@ -68,4 +72,62 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=404,
             content=_error_content(exc, job_id=exc.job_id),
+        )
+
+    @app.exception_handler(AnalysisJobNotFoundError)
+    async def analysis_job_not_found_handler(
+        _request: Request,
+        exc: AnalysisJobNotFoundError,
+    ) -> JSONResponse:
+        logger.info(
+            "analysis job not found",
+            extra={"event": "analysis_job_lookup_missing", "job_id": exc.job_id, "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=404,
+            content=_error_content(exc, job_id=exc.job_id),
+        )
+
+    @app.exception_handler(CrawlJobNotReadyError)
+    async def crawl_job_not_ready_handler(
+        _request: Request,
+        exc: CrawlJobNotReadyError,
+    ) -> JSONResponse:
+        logger.info(
+            "crawl job not ready for analysis",
+            extra={
+                "event": "crawl_job_not_ready",
+                "job_id": exc.job_id,
+                "status": exc.status,
+                "error": str(exc),
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content=_error_content(exc, job_id=exc.job_id, status=exc.status),
+        )
+
+    @app.exception_handler(LLMConfigurationError)
+    async def llm_configuration_error_handler(
+        _request: Request,
+        exc: LLMConfigurationError,
+    ) -> JSONResponse:
+        logger.warning(
+            "llm configuration error",
+            extra={"event": "llm_configuration_error", "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=503,
+            content=_error_content(exc),
+        )
+
+    @app.exception_handler(LLMError)
+    async def llm_error_handler(_request: Request, exc: LLMError) -> JSONResponse:
+        logger.warning(
+            "llm error",
+            extra={"event": "llm_error", "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=502,
+            content=_error_content(exc),
         )

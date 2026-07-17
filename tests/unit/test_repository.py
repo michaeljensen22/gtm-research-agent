@@ -39,7 +39,7 @@ def test_init_database_creates_tables(tmp_path):
     connection.close()
 
     assert db_path.exists()
-    assert {"crawl_jobs", "crawled_pages"}.issubset(tables)
+    assert {"crawl_jobs", "crawled_pages", "analysis_jobs"}.issubset(tables)
 
 
 def test_create_job_persists_queued_job(repository: CrawlJobRepository):

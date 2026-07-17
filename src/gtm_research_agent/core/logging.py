@@ -20,6 +20,7 @@ class JsonFormatter(logging.Formatter):
             "event",
             "url",
             "job_id",
+            "crawl_job_id",
             "status_code",
             "page_count",
             "pages_discovered",
@@ -29,6 +30,7 @@ class JsonFormatter(logging.Formatter):
             "max_pages",
             "max_depth",
             "size_bytes",
+            "model",
         ):
             value = getattr(record, key, None)
             if value is not None:
