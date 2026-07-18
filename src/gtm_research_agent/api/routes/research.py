@@ -1,13 +1,16 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Response, status
+from fastapi.responses import PlainTextResponse
 
 from gtm_research_agent.api.dependencies import (
     get_analysis_job_repository,
     get_app_settings,
     get_crawl_job_repository,
+    get_icp_profile_repository,
 )
 from gtm_research_agent.api.mappers import (
     to_analysis_job_response,
     to_analysis_job_status_response,
+    to_icp_profile_response,
     to_site_crawl_job_response,
     to_site_crawl_job_status_response,
 )
@@ -15,8 +18,10 @@ from gtm_research_agent.core.config import Settings
 from gtm_research_agent.core.exceptions import (
     AnalysisJobNotFoundError,
     CrawlJobNotReadyError,
+    ICPProfileNotFoundError,
     JobNotFoundError,
     LLMConfigurationError,
+    NotionConfigurationError,
     RobotsDisallowedError,
 )
 from gtm_research_agent.core.logging import get_logger
@@ -24,21 +29,31 @@ from gtm_research_agent.db.repository import (
     JOB_STATUS_COMPLETE,
     AnalysisJobRepository,
     CrawlJobRepository,
+    ICPProfileRepository,
 )
-from gtm_research_agent.models.requests import CrawlRequest, SiteCrawlRequest
+from gtm_research_agent.models.requests import (
+    AnalyzeRequest,
+    CrawlRequest,
+    ICPProfileRequest,
+    SiteCrawlRequest,
+)
 from gtm_research_agent.models.responses import (
     AnalysisJobResponse,
     AnalysisJobStatusResponse,
     CrawlResponse,
+    ICPProfileResponse,
+    NotionExportResponse,
     SiteCrawlJobResponse,
     SiteCrawlJobStatusResponse,
 )
+from gtm_research_agent.services.analysis.report_markdown import format_report_markdown
 from gtm_research_agent.services.crawler.extractor import extract_page_content
 from gtm_research_agent.services.crawler.fetcher import fetch_url
 from gtm_research_agent.services.crawler.link_extractor import normalize_url
 from gtm_research_agent.services.crawler.robots import RobotsChecker
 from gtm_research_agent.services.jobs.analysis_job_runner import run_analysis_job
 from gtm_research_agent.services.jobs.crawl_job_runner import run_crawl_job
+from gtm_research_agent.services.notion.client import NotionExporter
 
 router = APIRouter(prefix="/research", tags=["research"])
 logger = get_logger(__name__)
@@ -146,6 +161,65 @@ def get_crawl_job_status(
 
 
 @router.post(
+    "/icp-profiles",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ICPProfileResponse,
+)
+def create_icp_profile(
+    request: ICPProfileRequest,
+    repository: ICPProfileRepository = Depends(get_icp_profile_repository),
+) -> ICPProfileResponse:
+    profile = repository.create(
+        name=request.name,
+        offering=request.offering,
+        target_industries=request.target_industries,
+        target_company_size=request.target_company_size,
+        target_personas=request.target_personas,
+        pain_points_solved=request.pain_points_solved,
+        disqualifiers=request.disqualifiers,
+    )
+    logger.info(
+        "icp profile created",
+        extra={"event": "icp_profile_created", "icp_profile_id": profile.id},
+    )
+    return to_icp_profile_response(profile)
+
+
+@router.get("/icp-profiles", response_model=list[ICPProfileResponse])
+def list_icp_profiles(
+    repository: ICPProfileRepository = Depends(get_icp_profile_repository),
+) -> list[ICPProfileResponse]:
+    return [to_icp_profile_response(profile) for profile in repository.list()]
+
+
+@router.get("/icp-profiles/{profile_id}", response_model=ICPProfileResponse)
+def get_icp_profile(
+    profile_id: str,
+    repository: ICPProfileRepository = Depends(get_icp_profile_repository),
+) -> ICPProfileResponse:
+    profile = repository.get(profile_id)
+    if profile is None:
+        raise ICPProfileNotFoundError(
+            f"ICP profile not found: {profile_id}",
+            profile_id=profile_id,
+        )
+    return to_icp_profile_response(profile)
+
+
+@router.delete("/icp-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_icp_profile(
+    profile_id: str,
+    repository: ICPProfileRepository = Depends(get_icp_profile_repository),
+) -> Response:
+    if not repository.delete(profile_id):
+        raise ICPProfileNotFoundError(
+            f"ICP profile not found: {profile_id}",
+            profile_id=profile_id,
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
     "/analyze/{crawl_job_id}",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=AnalysisJobResponse,
@@ -153,9 +227,11 @@ def get_crawl_job_status(
 def analyze_crawl_job(
     crawl_job_id: str,
     background_tasks: BackgroundTasks,
+    request: AnalyzeRequest | None = None,
     settings: Settings = Depends(get_app_settings),
     crawl_repository: CrawlJobRepository = Depends(get_crawl_job_repository),
     analysis_repository: AnalysisJobRepository = Depends(get_analysis_job_repository),
+    icp_repository: ICPProfileRepository = Depends(get_icp_profile_repository),
 ) -> AnalysisJobResponse:
     crawl_job = crawl_repository.get_job(crawl_job_id)
     if crawl_job is None:
@@ -171,11 +247,19 @@ def analyze_crawl_job(
     if not settings.is_llm_configured():
         raise LLMConfigurationError(f"{settings.llm_api_key_env_var()} is not configured")
 
-    job_id = analysis_repository.create_job(crawl_job_id)
+    icp_profile_id = request.icp_profile_id if request else None
+    if icp_profile_id is not None and icp_repository.get(icp_profile_id) is None:
+        raise ICPProfileNotFoundError(
+            f"ICP profile not found: {icp_profile_id}",
+            profile_id=icp_profile_id,
+        )
+
+    job_id = analysis_repository.create_job(crawl_job_id, icp_profile_id=icp_profile_id)
     background_tasks.add_task(
         run_analysis_job,
         job_id,
         settings=settings,
+        icp_profile_id=icp_profile_id,
     )
 
     logger.info(
@@ -184,10 +268,11 @@ def analyze_crawl_job(
             "event": "analysis_job_queued",
             "job_id": job_id,
             "crawl_job_id": crawl_job_id,
+            "icp_profile_id": icp_profile_id,
         },
     )
 
-    return to_analysis_job_response(job_id, crawl_job_id)
+    return to_analysis_job_response(job_id, crawl_job_id, icp_profile_id=icp_profile_id)
 
 
 @router.get(
@@ -204,3 +289,112 @@ def get_analysis_job_status(
         raise AnalysisJobNotFoundError(f"Analysis job not found: {job_id}", job_id=job_id)
 
     return to_analysis_job_status_response(job)
+
+
+@router.get("/analyze/{job_id}/markdown", response_class=PlainTextResponse)
+def get_analysis_job_markdown(
+    job_id: str,
+    analysis_repository: AnalysisJobRepository = Depends(get_analysis_job_repository),
+    crawl_repository: CrawlJobRepository = Depends(get_crawl_job_repository),
+) -> PlainTextResponse:
+    """Return a human-readable markdown brief for a completed analysis job."""
+    job = analysis_repository.get_job(job_id)
+    if job is None:
+        raise AnalysisJobNotFoundError(f"Analysis job not found: {job_id}", job_id=job_id)
+    if job.status != JOB_STATUS_COMPLETE or job.report is None:
+        raise CrawlJobNotReadyError(
+            f"Analysis job is not ready: status={job.status}",
+            job_id=job_id,
+            status=job.status,
+        )
+
+    seed_url = None
+    crawl_job = crawl_repository.get_job(job.crawl_job_id)
+    if crawl_job is not None:
+        seed_url = crawl_job.seed_url
+
+    markdown = format_report_markdown(
+        job.report,
+        seed_url=seed_url,
+        model=job.model,
+        page_count=job.page_count,
+    )
+    return PlainTextResponse(content=markdown, media_type="text/markdown; charset=utf-8")
+
+
+@router.post(
+    "/analyze/{job_id}/notion",
+    response_model=NotionExportResponse,
+)
+def export_analysis_job_to_notion(
+    job_id: str,
+    settings: Settings = Depends(get_app_settings),
+    analysis_repository: AnalysisJobRepository = Depends(get_analysis_job_repository),
+    crawl_repository: CrawlJobRepository = Depends(get_crawl_job_repository),
+) -> NotionExportResponse:
+    """Publish a completed analysis brief into the configured Notion database."""
+    if not settings.is_notion_configured():
+        if not settings.enable_notion_export:
+            raise NotionConfigurationError(
+                "Notion export is disabled (set ENABLE_NOTION_EXPORT=true)"
+            )
+        if not settings.notion_api_token:
+            raise NotionConfigurationError(
+                "NOTION_API_TOKEN (or NOTION_TOKEN) is not configured"
+            )
+        raise NotionConfigurationError("NOTION_DATABASE_ID is not configured")
+
+    job = analysis_repository.get_job(job_id)
+    if job is None:
+        raise AnalysisJobNotFoundError(f"Analysis job not found: {job_id}", job_id=job_id)
+    if job.status != JOB_STATUS_COMPLETE or job.report is None:
+        raise CrawlJobNotReadyError(
+            f"Analysis job is not ready: status={job.status}",
+            job_id=job_id,
+            status=job.status,
+        )
+
+    seed_url = None
+    crawl_job = crawl_repository.get_job(job.crawl_job_id)
+    if crawl_job is not None:
+        seed_url = crawl_job.seed_url
+
+    markdown = format_report_markdown(
+        job.report,
+        seed_url=seed_url,
+        model=job.model,
+        page_count=job.page_count,
+    )
+    title = _notion_page_title(seed_url=seed_url, job_id=job_id)
+
+    with NotionExporter(settings) as exporter:
+        result = exporter.export_markdown(
+            title=title,
+            markdown=markdown,
+            account_url=seed_url,
+        )
+
+    logger.info(
+        "analysis brief exported to notion",
+        extra={
+            "event": "notion_export_completed",
+            "job_id": job_id,
+            "page_id": result.page_id,
+            "block_count": result.block_count,
+            "truncated": result.truncated,
+        },
+    )
+
+    return NotionExportResponse(
+        job_id=job_id,
+        page_id=result.page_id,
+        page_url=result.page_url,
+        block_count=result.block_count,
+        truncated=result.truncated,
+    )
+
+
+def _notion_page_title(*, seed_url: str | None, job_id: str) -> str:
+    if seed_url:
+        return f"GTM research — {seed_url}"
+    return f"GTM research — {job_id}"

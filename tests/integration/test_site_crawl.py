@@ -59,6 +59,7 @@ def _sample_crawl_result(*, fetch_errors: int = 0) -> SiteCrawlResult:
             pages_skipped_robots=1,
             pages_skipped_excluded=0,
             pages_skipped_duplicate=2,
+            pages_skipped_prefix_cap=0,
             fetch_errors=fetch_errors,
         ),
         stopped_reason=STOPPED_PAGE_BUDGET_REACHED,

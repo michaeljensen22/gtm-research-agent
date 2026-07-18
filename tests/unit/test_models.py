@@ -77,6 +77,7 @@ def test_site_crawl_response_from_result_maps_all_fields():
             pages_skipped_robots=1,
             pages_skipped_excluded=0,
             pages_skipped_duplicate=3,
+            pages_skipped_prefix_cap=0,
             fetch_errors=0,
         ),
         stopped_reason=STOPPED_QUEUE_EXHAUSTED,

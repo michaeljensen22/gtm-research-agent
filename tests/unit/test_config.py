@@ -32,6 +32,17 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
         "LLM_TIMEOUT_SECONDS",
         "LLM_MAX_PAGES_FOR_ANALYSIS",
         "ANALYSIS_PROMPT_FILE",
+        "LLM_MAX_RETRIES",
+        "LLM_RETRY_BACKOFF_SECONDS",
+        "LLM_MAX_PARSE_RETRIES",
+        "LLM_STRUCTURED_OUTPUT",
+        "ENABLE_NOTION_EXPORT",
+        "NOTION_API_TOKEN",
+        "NOTION_TOKEN",
+        "NOTION_DATABASE_ID",
+        "NOTION_TITLE_PROPERTY",
+        "NOTION_URL_PROPERTY",
+        "NOTION_TIMEOUT_SECONDS",
         "LOG_LEVEL",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -55,8 +66,46 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.llm_timeout_seconds == 60.0
     assert settings.llm_max_pages_for_analysis == 10
     assert settings.analysis_prompt_file == "config/analysis_prompt.yaml"
+    assert settings.analysis_mode == "agentic"
+    assert settings.agentic_max_iterations == 8
+    assert settings.agentic_analysis_prompt_file == "config/agentic_analysis_prompt.yaml"
+    assert settings.agentic_qualification_prompt_file == "config/agentic_qualification_prompt.yaml"
+    assert settings.qualification_prompt_file == "config/qualification_prompt.yaml"
+    assert settings.max_urls_per_path_prefix == 20
+    assert settings.min_page_text_length == 200
+    assert settings.llm_max_retries == 2
+    assert settings.llm_retry_backoff_seconds == 0.5
+    assert settings.llm_max_parse_retries == 1
+    assert settings.llm_structured_output is True
     assert settings.log_level == "INFO"
     assert settings.llm_api_key_env_var() == "MODEL_API_KEY"
+    assert settings.enable_notion_export is False
+    assert settings.notion_api_token == ""
+    assert settings.notion_database_id == ""
+    assert settings.notion_title_property == "Name"
+    assert settings.notion_url_property == ""
+    assert settings.notion_timeout_seconds == 30.0
+    assert settings.is_notion_configured() is False
+
+
+def test_agentic_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("ANALYSIS_MODE", "single_shot")
+    monkeypatch.setenv("AGENTIC_MAX_ITERATIONS", "12")
+
+    settings = Settings()
+
+    assert settings.analysis_mode == "single_shot"
+    assert settings.agentic_max_iterations == 12
+
+
+def test_crawl_quality_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("MAX_URLS_PER_PATH_PREFIX", "3")
+    monkeypatch.setenv("MIN_PAGE_TEXT_LENGTH", "500")
+
+    settings = Settings()
+
+    assert settings.max_urls_per_path_prefix == 3
+    assert settings.min_page_text_length == 500
 
 
 def test_meta_llm_settings_load_from_env_vars(monkeypatch):
@@ -88,6 +137,20 @@ def test_openai_llm_settings_load_from_env_vars(monkeypatch):
     assert settings.llm_model == "gpt-4.1"
     assert settings.llm_api_key_env_var() == "OPENAI_API_KEY"
     assert settings.is_llm_configured() is True
+
+
+def test_reliability_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_RETRIES", "5")
+    monkeypatch.setenv("LLM_RETRY_BACKOFF_SECONDS", "1.5")
+    monkeypatch.setenv("LLM_MAX_PARSE_RETRIES", "3")
+    monkeypatch.setenv("LLM_STRUCTURED_OUTPUT", "false")
+
+    settings = Settings()
+
+    assert settings.llm_max_retries == 5
+    assert settings.llm_retry_backoff_seconds == 1.5
+    assert settings.llm_max_parse_retries == 3
+    assert settings.llm_structured_output is False
 
 
 def test_crawl_settings_load_from_env_vars(monkeypatch):

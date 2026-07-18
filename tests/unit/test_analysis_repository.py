@@ -12,7 +12,7 @@ from gtm_research_agent.db.repository import (
     CrawlJobRepository,
     init_connection,
 )
-from gtm_research_agent.models.analysis import AnalysisReport
+from gtm_research_agent.models.analysis import AnalysisReport, QualificationAssessment
 
 
 @pytest.fixture
@@ -91,6 +91,64 @@ def test_update_analysis_job_persists_report_and_metadata(
     assert job.page_count == 8
     assert job.completed_at == completed_at
     assert job.report == report
+
+
+def test_create_analysis_job_persists_icp_profile_id(
+    repositories: tuple[CrawlJobRepository, AnalysisJobRepository],
+):
+    crawl_repo, analysis_repo = repositories
+    crawl_job_id = crawl_repo.create_job("https://example.com/", max_pages=10)
+
+    analysis_job_id = analysis_repo.create_job(crawl_job_id, icp_profile_id="icp-123")
+
+    job = analysis_repo.get_job(analysis_job_id)
+    assert job is not None
+    assert job.icp_profile_id == "icp-123"
+
+
+def test_create_analysis_job_defaults_icp_profile_id_to_none(
+    repositories: tuple[CrawlJobRepository, AnalysisJobRepository],
+):
+    crawl_repo, analysis_repo = repositories
+    crawl_job_id = crawl_repo.create_job("https://example.com/", max_pages=10)
+
+    analysis_job_id = analysis_repo.create_job(crawl_job_id)
+
+    job = analysis_repo.get_job(analysis_job_id)
+    assert job is not None
+    assert job.icp_profile_id is None
+
+
+def test_update_analysis_job_round_trips_qualification(
+    repositories: tuple[CrawlJobRepository, AnalysisJobRepository],
+):
+    crawl_repo, analysis_repo = repositories
+    crawl_job_id = crawl_repo.create_job("https://example.com/", max_pages=10)
+    analysis_job_id = analysis_repo.create_job(crawl_job_id)
+    report = AnalysisReport(
+        company_summary="Acme builds workflow automation.",
+        positioning="Fastest automation for RevOps.",
+        icp="Mid-market B2B SaaS.",
+        pain_points=["Manual handoffs"],
+        qualification=QualificationAssessment(
+            fit_rating="strong",
+            fit_rationale="They run RevOps and mention manual handoffs.",
+            matched_pain_points=["Manual handoffs"],
+            outreach_angles=["Lead with the handoff automation story"],
+        ),
+    )
+
+    analysis_repo.update_job(
+        analysis_job_id,
+        status=JOB_STATUS_COMPLETE,
+        report=report,
+    )
+
+    job = analysis_repo.get_job(analysis_job_id)
+    assert job is not None
+    assert job.report == report
+    assert job.report.qualification is not None
+    assert job.report.qualification.fit_rating == "strong"
 
 
 def test_update_analysis_job_persists_failure(

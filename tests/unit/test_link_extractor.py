@@ -49,3 +49,27 @@ def test_normalize_url_strips_fragment_and_sets_path():
     assert normalize_url("https://example.com/about#team") == "https://example.com/about"
     assert normalize_url("https://example.com") == "https://example.com/"
 
+
+def test_normalize_url_strips_tracking_params():
+    assert (
+        normalize_url("https://example.com/pricing?utm_source=google&utm_medium=cpc")
+        == "https://example.com/pricing"
+    )
+    assert (
+        normalize_url("https://example.com/product?icid=nav_home&gclid=abc")
+        == "https://example.com/product"
+    )
+
+
+def test_normalize_url_keeps_meaningful_query_params():
+    assert (
+        normalize_url("https://example.com/docs?page=2&utm_campaign=launch")
+        == "https://example.com/docs?page=2"
+    )
+
+
+def test_normalize_url_collapses_tracking_variants_to_same_url():
+    a = normalize_url("https://example.com/about?utm_source=a")
+    b = normalize_url("https://example.com/about?utm_source=b")
+    assert a == b == "https://example.com/about"
+

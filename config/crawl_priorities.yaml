@@ -86,7 +86,10 @@ exclude_patterns:
   - "/category/"
   - "/feed/"
   - "/wp-json/"
-  - "\\?"
+  - "/search"
+  # Tracking params are stripped during URL normalization, so we no longer
+  # blanket-exclude every URL with a query string. Only search endpoints
+  # (low GTM signal, effectively infinite) are excluded above.
   - "\\.(pdf|png|jpg|jpeg|gif|svg|zip|css|js)$"
   # Non-English locale path prefixes (common on global sites)
   - "^/(fr|de|es|it|ja|pt|nl|ko|zh|ar|ru|pl|sv|da|no|fi)(/|-|$)"

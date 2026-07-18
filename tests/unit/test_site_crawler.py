@@ -182,7 +182,7 @@ def test_crawl_site_stores_full_text_on_crawled_pages():
 
     page = result.pages[0]
     assert "About page content" in page.text
-    assert page.text_preview.startswith("About Product About page content")
+    assert page.text_preview.startswith("Product About page content")
     assert page.text_length == len(page.text)
     assert page.priority_score == 50
 
@@ -308,6 +308,38 @@ def test_crawl_site_deduplicates_discovered_links():
 
     assert result.stats.pages_skipped_duplicate >= 1
     assert len(result.pages) == 4
+
+
+def test_crawl_site_caps_urls_per_path_prefix():
+    docs_links = "".join(f'<a href="/docs/{i}">Doc {i}</a>' for i in range(30))
+    home_html = f"<html><head><title>Home</title></head><body>{docs_links}</body></html>"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/robots.txt":
+            return httpx.Response(status_code=200, text="", request=request)
+        if path == "/sitemap.xml":
+            return httpx.Response(status_code=404, request=request)
+        if path == "/":
+            return httpx.Response(status_code=200, text=home_html, request=request)
+        body = f"<html><head><title>{path}</title></head><body><p>Doc body</p></body></html>"
+        return httpx.Response(status_code=200, text=body, request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    settings = Settings(respect_robots_txt=False, max_urls_per_path_prefix=5)
+
+    result = crawl_site(
+        "https://example.com",
+        max_pages=50,
+        max_depth=2,
+        settings=settings,
+        client=client,
+        priority_config=PRIORITY_CONFIG,
+    )
+
+    docs_pages = [p for p in result.pages if "/docs/" in p.final_url]
+    assert len(docs_pages) == 5
+    assert result.stats.pages_skipped_prefix_cap >= 1
 
 
 def test_crawl_site_clamps_max_pages_to_settings_limit():

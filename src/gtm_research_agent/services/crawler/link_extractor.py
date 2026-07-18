@@ -1,8 +1,40 @@
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup
 
 CRAWLABLE_SCHEMES = frozenset({"http", "https"})
+
+# Analytics/campaign params that never change page content. Stripping them
+# collapses tracking variants of the same page into one canonical URL, which
+# improves dedup and stops us from wrongly excluding pages that only differ by
+# a marketing tag (e.g. Microsoft's `?icid=...` links).
+_TRACKING_PARAM_PREFIXES = ("utm_",)
+_TRACKING_PARAMS = frozenset(
+    {
+        "gclid",
+        "gclsrc",
+        "dclid",
+        "gbraid",
+        "wbraid",
+        "fbclid",
+        "msclkid",
+        "mc_cid",
+        "mc_eid",
+        "mc_id",
+        "icid",
+        "ocid",
+        "wt.mc_id",
+        "cmpid",
+        "cmp",
+        "_hsenc",
+        "_hsmi",
+        "igshid",
+        "vero_id",
+        "yclid",
+        "ref_",
+        "ref",
+    }
+)
 
 
 def _is_crawlable_href(href: str) -> bool:
@@ -16,10 +48,29 @@ def _is_crawlable_href(href: str) -> bool:
     return True
 
 
+def _is_tracking_param(key: str) -> bool:
+    lowered = key.lower()
+    if lowered in _TRACKING_PARAMS:
+        return True
+    return any(lowered.startswith(prefix) for prefix in _TRACKING_PARAM_PREFIXES)
+
+
+def _clean_query(query: str) -> str:
+    if not query:
+        return ""
+    kept = [
+        (key, value)
+        for key, value in parse_qsl(query, keep_blank_values=True)
+        if not _is_tracking_param(key)
+    ]
+    return urlencode(kept)
+
+
 def _normalize_url(url: str) -> str:
     parsed = urlparse(url)
     path = parsed.path or "/"
-    return urlunparse((parsed.scheme, parsed.netloc, path, parsed.params, parsed.query, ""))
+    query = _clean_query(parsed.query)
+    return urlunparse((parsed.scheme, parsed.netloc, path, parsed.params, query, ""))
 
 
 def normalize_url(url: str) -> str:

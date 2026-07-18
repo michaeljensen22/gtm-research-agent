@@ -69,6 +69,7 @@ def _sample_result() -> SiteCrawlResult:
             pages_skipped_robots=1,
             pages_skipped_excluded=1,
             pages_skipped_duplicate=1,
+            pages_skipped_prefix_cap=0,
             fetch_errors=0,
         ),
         stopped_reason=STOPPED_PAGE_BUDGET_REACHED,
@@ -103,6 +104,7 @@ def test_run_crawl_job_marks_job_complete_and_persists_pages(repository: CrawlJo
         "pages_skipped_robots": 1,
         "pages_skipped_excluded": 1,
         "pages_skipped_duplicate": 1,
+        "pages_skipped_prefix_cap": 0,
         "fetch_errors": 0,
     }
     assert job.completed_at is not None

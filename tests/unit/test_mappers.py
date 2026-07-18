@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from gtm_research_agent.api.mappers import (
     to_analysis_job_response,
     to_analysis_job_status_response,
+    to_icp_profile_response,
     to_site_crawl_job_response,
     to_site_crawl_job_status_response,
     to_site_crawl_response,
@@ -16,7 +17,8 @@ from gtm_research_agent.db.repository import (
     CrawlJobRecord,
     CrawledPageRecord,
 )
-from gtm_research_agent.models.analysis import AnalysisReport
+from gtm_research_agent.models.analysis import AnalysisReport, QualificationAssessment
+from gtm_research_agent.models.icp import ICPProfile
 from gtm_research_agent.services.crawler.site_crawler import (
     STOPPED_QUEUE_EXHAUSTED,
     CrawledPage,
@@ -36,6 +38,7 @@ def test_to_site_crawl_response_maps_empty_pages():
             pages_skipped_robots=1,
             pages_skipped_excluded=0,
             pages_skipped_duplicate=0,
+            pages_skipped_prefix_cap=0,
             fetch_errors=0,
         ),
         stopped_reason=STOPPED_QUEUE_EXHAUSTED,
@@ -88,6 +91,7 @@ def test_to_site_crawl_response_preserves_page_order():
             pages_skipped_robots=0,
             pages_skipped_excluded=0,
             pages_skipped_duplicate=0,
+            pages_skipped_prefix_cap=0,
             fetch_errors=1,
         ),
         stopped_reason=STOPPED_QUEUE_EXHAUSTED,
@@ -128,6 +132,7 @@ def test_to_site_crawl_response_omits_full_text():
             pages_skipped_robots=0,
             pages_skipped_excluded=0,
             pages_skipped_duplicate=0,
+            pages_skipped_prefix_cap=0,
             fetch_errors=0,
         ),
         stopped_reason=STOPPED_QUEUE_EXHAUSTED,
@@ -271,6 +276,7 @@ def test_to_analysis_job_status_response_maps_complete_job():
         error_message=None,
         model="gpt-4o-mini",
         page_count=3,
+        icp_profile_id=None,
         created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
         completed_at=completed_at,
     )
@@ -283,6 +289,9 @@ def test_to_analysis_job_status_response_maps_complete_job():
     assert response.page_count == 3
     assert response.model == "gpt-4o-mini"
     assert response.completed_at == completed_at
+    assert response.report_markdown is not None
+    assert "# GTM research brief" in response.report_markdown
+    assert "Summary" in response.report_markdown
 
 
 def test_to_analysis_job_status_response_maps_failed_job():
@@ -295,6 +304,7 @@ def test_to_analysis_job_status_response_maps_failed_job():
         error_message="LLM request timed out",
         model=None,
         page_count=None,
+        icp_profile_id=None,
         created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
         completed_at=completed_at,
     )
@@ -304,4 +314,60 @@ def test_to_analysis_job_status_response_maps_failed_job():
     assert response.status == "failed"
     assert response.detail == "LLM request timed out"
     assert response.report is None
+    assert response.report_markdown is None
     assert response.completed_at == completed_at
+
+
+def test_to_analysis_job_status_response_includes_qualification_and_profile_id():
+    job = AnalysisJobRecord(
+        id="analysis-123",
+        crawl_job_id="crawl-456",
+        status=JOB_STATUS_COMPLETE,
+        report=AnalysisReport(
+            company_summary="Summary",
+            positioning="Positioning",
+            icp="ICP",
+            pain_points=["Pain A"],
+            qualification=QualificationAssessment(
+                fit_rating="strong",
+                fit_rationale="Clear ICP overlap.",
+                matched_pain_points=["Pain A"],
+                outreach_angles=["Angle 1"],
+            ),
+        ),
+        error_message=None,
+        model="muse-spark-1.1",
+        page_count=3,
+        icp_profile_id="icp-789",
+        created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
+        completed_at=datetime(2026, 7, 16, 20, 5, tzinfo=UTC),
+    )
+
+    response = to_analysis_job_status_response(job)
+
+    assert response.icp_profile_id == "icp-789"
+    assert response.report is not None
+    assert response.report.qualification is not None
+    assert response.report.qualification.fit_rating == "strong"
+    assert response.report.qualification.outreach_angles == ["Angle 1"]
+
+
+def test_to_icp_profile_response_maps_all_fields():
+    profile = ICPProfile(
+        id="icp-1",
+        name="Transcend privacy",
+        offering="Privacy automation platform",
+        target_industries=["SaaS", "Fintech"],
+        target_company_size="mid-market",
+        target_personas=["CISO"],
+        pain_points_solved=["Manual DSAR"],
+        disqualifiers=["No EU customers"],
+        created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
+    )
+
+    response = to_icp_profile_response(profile)
+
+    assert response.id == "icp-1"
+    assert response.name == "Transcend privacy"
+    assert response.target_industries == ["SaaS", "Fintech"]
+    assert response.disqualifiers == ["No EU customers"]

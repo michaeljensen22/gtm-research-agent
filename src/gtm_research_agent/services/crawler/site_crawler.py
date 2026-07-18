@@ -2,6 +2,7 @@ import heapq
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 import httpx
 
@@ -43,6 +44,7 @@ class SiteCrawlStats:
     pages_skipped_robots: int
     pages_skipped_excluded: int
     pages_skipped_duplicate: int
+    pages_skipped_prefix_cap: int
     fetch_errors: int
 
 
@@ -79,15 +81,19 @@ def crawl_site(
     started_at = time.perf_counter()
     queue: list[tuple[int, int, int, str]] = []
     visited: set[str] = set()
+    prefix_counts: dict[str, int] = {}
     enqueue_counter = 0
     pages: list[CrawledPage] = []
     pages_skipped_robots = 0
     pages_skipped_excluded = 0
     pages_skipped_duplicate = 0
+    pages_skipped_prefix_cap = 0
     fetch_errors = 0
+    prefix_cap = settings.max_urls_per_path_prefix
 
     def try_enqueue(url: str, depth: int) -> None:
-        nonlocal enqueue_counter, pages_skipped_duplicate, pages_skipped_excluded, pages_skipped_robots
+        nonlocal enqueue_counter, pages_skipped_duplicate, pages_skipped_excluded
+        nonlocal pages_skipped_robots, pages_skipped_prefix_cap
 
         normalized = normalize_url(url)
 
@@ -99,7 +105,7 @@ def crawl_site(
 
         if should_exclude(normalized, priority_config):
             pages_skipped_excluded += 1
-            logger.info(
+            logger.debug(
                 "link skipped by exclude pattern",
                 extra={"event": "page_skipped_excluded", "url": normalized},
             )
@@ -107,7 +113,7 @@ def crawl_site(
 
         if not robots.can_fetch(normalized):
             pages_skipped_robots += 1
-            logger.info(
+            logger.debug(
                 "link skipped by robots.txt",
                 extra={"event": "page_skipped_robots", "url": normalized},
             )
@@ -116,8 +122,18 @@ def crawl_site(
         if depth > max_depth:
             return
 
+        prefix = _path_prefix(normalized)
+        if prefix_cap and prefix_counts.get(prefix, 0) >= prefix_cap:
+            pages_skipped_prefix_cap += 1
+            logger.debug(
+                "link skipped by path-prefix cap",
+                extra={"event": "page_skipped_prefix_cap", "url": normalized, "prefix": prefix},
+            )
+            return
+
         priority = score_url(normalized, priority_config)
         heapq.heappush(queue, (-priority, depth, enqueue_counter, normalized))
+        prefix_counts[prefix] = prefix_counts.get(prefix, 0) + 1
         enqueue_counter += 1
 
     try_enqueue(normalized_seed, depth=0)
@@ -181,6 +197,11 @@ def crawl_site(
             "url": normalized_seed,
             "page_count": len(pages),
             "pages_discovered": len(visited),
+            "pages_skipped_robots": pages_skipped_robots,
+            "pages_skipped_excluded": pages_skipped_excluded,
+            "pages_skipped_duplicate": pages_skipped_duplicate,
+            "pages_skipped_prefix_cap": pages_skipped_prefix_cap,
+            "fetch_errors": fetch_errors,
             "stopped_reason": stopped_reason,
             "duration_ms": duration_ms,
         },
@@ -195,8 +216,16 @@ def crawl_site(
             pages_skipped_robots=pages_skipped_robots,
             pages_skipped_excluded=pages_skipped_excluded,
             pages_skipped_duplicate=pages_skipped_duplicate,
+            pages_skipped_prefix_cap=pages_skipped_prefix_cap,
             fetch_errors=fetch_errors,
         ),
         stopped_reason=stopped_reason,
         completed_at=datetime.now(UTC),
     )
+
+
+def _path_prefix(url: str) -> str:
+    """Return the first path segment (e.g. '/referral-partners') used for the discovery cap."""
+    path = urlparse(url).path or "/"
+    segments = [segment for segment in path.split("/") if segment]
+    return f"/{segments[0]}" if segments else "/"

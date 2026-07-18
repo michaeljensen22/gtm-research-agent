@@ -1,4 +1,6 @@
+import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +15,28 @@ from gtm_research_agent.services.crawler.site_crawler import (
     SiteCrawlResult,
     SiteCrawlStats,
 )
+
+
+def _agent_tool_call(call_id: str, name: str, arguments: dict) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=call_id,
+        type="function",
+        function=SimpleNamespace(name=name, arguments=json.dumps(arguments)),
+    )
+
+
+def _agent_response(*, content=None, tool_calls=None) -> SimpleNamespace:
+    message = SimpleNamespace(content=content, tool_calls=tool_calls)
+    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+class _FakeAgentClient:
+    def __init__(self, responses):
+        completions = SimpleNamespace(create=lambda **kwargs: responses.pop(0))
+        self.chat = SimpleNamespace(completions=completions)
+
+    def close(self):
+        pass
 
 
 @pytest.fixture
@@ -35,9 +59,14 @@ def _sample_crawl_result() -> SiteCrawlResult:
                 final_url="https://example.com/pricing",
                 status_code=200,
                 title="Pricing",
-                text="Plans for mid-market SaaS teams with full extracted text.",
-                text_preview="Plans...",
-                text_length=55,
+                text=(
+                    "Plans for mid-market SaaS teams with full extracted text. Acme offers "
+                    "account discovery, ICP scoring, and CRM sync across Startup, Growth, and "
+                    "Enterprise tiers with transparent monthly and annual billing so RevOps "
+                    "teams can automate their GTM research end to end."
+                ),
+                text_preview="Plans for mid-market SaaS teams...",
+                text_length=250,
                 priority_score=95,
                 depth=1,
                 fetched_at=fetched_at,
@@ -49,6 +78,7 @@ def _sample_crawl_result() -> SiteCrawlResult:
             pages_skipped_robots=0,
             pages_skipped_excluded=0,
             pages_skipped_duplicate=0,
+            pages_skipped_prefix_cap=0,
             fetch_errors=0,
         ),
         stopped_reason=STOPPED_PAGE_BUDGET_REACHED,
@@ -70,7 +100,10 @@ def _complete_crawl_job(client: TestClient) -> str:
     return response.json()["job_id"]
 
 
-def test_analyze_crawl_job_returns_202_and_job_id(client):
+def test_analyze_crawl_job_returns_202_and_job_id(client, monkeypatch):
+    # Force single-shot so the patched analyze_company_pages is actually used;
+    # otherwise the background job runs the agentic path against a real client.
+    monkeypatch.setenv("ANALYSIS_MODE", "single_shot")
     crawl_job_id = _complete_crawl_job(client)
     report = AnalysisReport(
         company_summary="Acme automates GTM workflows.",
@@ -92,7 +125,8 @@ def test_analyze_crawl_job_returns_202_and_job_id(client):
     assert "job_id" in data
 
 
-def test_get_analysis_job_status_returns_complete_report(client):
+def test_get_analysis_job_status_returns_complete_report(client, monkeypatch):
+    monkeypatch.setenv("ANALYSIS_MODE", "single_shot")
     crawl_job_id = _complete_crawl_job(client)
     report = AnalysisReport(
         company_summary="Acme automates GTM workflows.",
@@ -116,6 +150,155 @@ def test_get_analysis_job_status_returns_complete_report(client):
     assert data["report"]["company_summary"] == "Acme automates GTM workflows."
     assert data["page_count"] == 1
     assert data["model"] == "muse-spark-1.1"
+
+
+def test_agentic_analysis_end_to_end(client):
+    crawl_job_id = _complete_crawl_job(client)
+    responses = [
+        _agent_response(tool_calls=[_agent_tool_call("c1", "list_pages", {})]),
+        _agent_response(
+            tool_calls=[_agent_tool_call("c2", "read_page", {"url": "https://example.com/pricing"})]
+        ),
+        _agent_response(
+            tool_calls=[
+                _agent_tool_call(
+                    "c3",
+                    "submit_report",
+                    {
+                        "company_summary": "Acme automates GTM workflows.",
+                        "positioning": "Fastest automation for RevOps.",
+                        "icp": "Mid-market B2B SaaS teams.",
+                        "pain_points": ["Manual research"],
+                    },
+                )
+            ]
+        ),
+    ]
+
+    with patch(
+        "gtm_research_agent.services.llm.client.build_llm_client",
+        return_value=_FakeAgentClient(responses),
+    ):
+        create_response = client.post(f"/research/analyze/{crawl_job_id}")
+
+    analysis_job_id = create_response.json()["job_id"]
+    status_response = client.get(f"/research/analyze/{analysis_job_id}")
+
+    data = status_response.json()
+    assert data["status"] == JOB_STATUS_COMPLETE
+    assert data["report"]["company_summary"] == "Acme automates GTM workflows."
+    assert data["report"]["pain_points"] == ["Manual research"]
+    assert data["page_count"] == 1
+    assert data["model"] == "muse-spark-1.1"
+
+
+def _create_icp_profile(client: TestClient) -> str:
+    response = client.post(
+        "/research/icp-profiles",
+        json={
+            "name": "Transcend privacy",
+            "offering": "Privacy and data governance automation",
+            "target_industries": ["SaaS", "Fintech"],
+            "target_company_size": "mid-market to enterprise",
+            "target_personas": ["CISO", "Head of Privacy"],
+            "pain_points_solved": ["Manual DSAR handling"],
+            "disqualifiers": ["No EU/CA customers"],
+        },
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def test_icp_profile_crud_lifecycle(client):
+    profile_id = _create_icp_profile(client)
+
+    get_response = client.get(f"/research/icp-profiles/{profile_id}")
+    assert get_response.status_code == 200
+    assert get_response.json()["name"] == "Transcend privacy"
+    assert get_response.json()["target_industries"] == ["SaaS", "Fintech"]
+
+    list_response = client.get("/research/icp-profiles")
+    assert list_response.status_code == 200
+    assert any(p["id"] == profile_id for p in list_response.json())
+
+    delete_response = client.delete(f"/research/icp-profiles/{profile_id}")
+    assert delete_response.status_code == 204
+    assert client.get(f"/research/icp-profiles/{profile_id}").status_code == 404
+
+
+def test_get_missing_icp_profile_returns_404(client):
+    response = client.get("/research/icp-profiles/missing-profile")
+
+    assert response.status_code == 404
+    assert response.json()["profile_id"] == "missing-profile"
+
+
+def test_analyze_with_missing_icp_profile_returns_404(client):
+    crawl_job_id = _complete_crawl_job(client)
+
+    response = client.post(
+        f"/research/analyze/{crawl_job_id}",
+        json={"icp_profile_id": "missing-profile"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["profile_id"] == "missing-profile"
+
+
+def test_agentic_qualification_end_to_end(client):
+    profile_id = _create_icp_profile(client)
+    crawl_job_id = _complete_crawl_job(client)
+    responses = [
+        _agent_response(tool_calls=[_agent_tool_call("c1", "list_pages", {})]),
+        _agent_response(
+            tool_calls=[
+                _agent_tool_call(
+                    "c2",
+                    "submit_report",
+                    {
+                        "company_summary": "Acme automates GTM workflows.",
+                        "positioning": "Fastest automation for RevOps.",
+                        "icp": "Mid-market B2B SaaS teams.",
+                        "pain_points": ["Manual research"],
+                        "fit_rating": "strong",
+                        "fit_rationale": "Mid-market SaaS with clear privacy needs.",
+                        "matched_pain_points": ["Manual research"],
+                        "outreach_angles": ["Lead with DSAR automation ROI"],
+                        "evidence": [
+                            {
+                                "url": "https://example.com/",
+                                "snippet": "Acme helps revenue teams automate research.",
+                                "claim": "RevOps automation",
+                            }
+                        ],
+                    },
+                )
+            ]
+        ),
+    ]
+
+    with patch(
+        "gtm_research_agent.services.llm.client.build_llm_client",
+        return_value=_FakeAgentClient(responses),
+    ):
+        create_response = client.post(
+            f"/research/analyze/{crawl_job_id}",
+            json={"icp_profile_id": profile_id},
+        )
+
+    assert create_response.status_code == 202
+    assert create_response.json()["icp_profile_id"] == profile_id
+
+    analysis_job_id = create_response.json()["job_id"]
+    status_response = client.get(f"/research/analyze/{analysis_job_id}")
+
+    data = status_response.json()
+    assert data["status"] == JOB_STATUS_COMPLETE
+    assert data["icp_profile_id"] == profile_id
+    qualification = data["report"]["qualification"]
+    assert qualification is not None
+    assert qualification["fit_rating"] == "strong"
+    assert qualification["outreach_angles"] == ["Lead with DSAR automation ROI"]
 
 
 def test_analyze_missing_crawl_job_returns_404(client):

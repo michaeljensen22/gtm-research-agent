@@ -39,6 +39,14 @@ class AnalysisJobNotFoundError(Exception):
         super().__init__(message)
 
 
+class ICPProfileNotFoundError(Exception):
+    """Raised when an ICP profile ID does not exist in persistence."""
+
+    def __init__(self, message: str, profile_id: str | None = None):
+        self.profile_id = profile_id
+        super().__init__(message)
+
+
 class CrawlJobNotReadyError(Exception):
     """Raised when a crawl job is not complete enough for analysis."""
 
@@ -59,4 +67,19 @@ class LLMError(Exception):
     """Raised when an LLM provider request fails."""
 
     def __init__(self, message: str):
+        super().__init__(message)
+
+
+class NotionConfigurationError(Exception):
+    """Raised when Notion export settings are missing or disabled."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+
+
+class NotionError(Exception):
+    """Raised when a Notion API request fails."""
+
+    def __init__(self, message: str, status_code: int | None = None):
+        self.status_code = status_code
         super().__init__(message)

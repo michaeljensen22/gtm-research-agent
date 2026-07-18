@@ -1,0 +1,25 @@
+# Local / VPS-style run with persistent SQLite.
+#   cp .env.example .env   # fill MODEL_API_KEY
+#   docker compose up --build
+services:
+  api:
+    build: .
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_PATH: /data/gtm_research.db
+      PORT: "8000"
+    volumes:
+      - gtm_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  gtm_data:

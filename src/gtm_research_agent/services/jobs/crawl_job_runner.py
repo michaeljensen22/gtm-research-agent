@@ -160,5 +160,6 @@ def _stats_to_dict(stats: SiteCrawlStats) -> dict[str, int]:
         "pages_skipped_robots": stats.pages_skipped_robots,
         "pages_skipped_excluded": stats.pages_skipped_excluded,
         "pages_skipped_duplicate": stats.pages_skipped_duplicate,
+        "pages_skipped_prefix_cap": stats.pages_skipped_prefix_cap,
         "fetch_errors": stats.fetch_errors,
     }

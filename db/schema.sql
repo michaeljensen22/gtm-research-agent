@@ -27,6 +27,18 @@ CREATE TABLE IF NOT EXISTS crawled_pages (
 
 CREATE INDEX IF NOT EXISTS idx_crawled_pages_job_id ON crawled_pages(job_id);
 
+CREATE TABLE IF NOT EXISTS icp_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    offering TEXT NOT NULL,
+    target_industries TEXT NOT NULL DEFAULT '[]',
+    target_company_size TEXT NOT NULL DEFAULT '',
+    target_personas TEXT NOT NULL DEFAULT '[]',
+    pain_points_solved TEXT NOT NULL DEFAULT '[]',
+    disqualifiers TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS analysis_jobs (
     id TEXT PRIMARY KEY,
     crawl_job_id TEXT NOT NULL,
@@ -35,9 +47,11 @@ CREATE TABLE IF NOT EXISTS analysis_jobs (
     error_message TEXT,
     model TEXT,
     page_count INTEGER,
+    icp_profile_id TEXT,
     created_at TEXT NOT NULL,
     completed_at TEXT,
-    FOREIGN KEY (crawl_job_id) REFERENCES crawl_jobs(id)
+    FOREIGN KEY (crawl_job_id) REFERENCES crawl_jobs(id),
+    FOREIGN KEY (icp_profile_id) REFERENCES icp_profiles(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_analysis_jobs_crawl_job_id ON analysis_jobs(crawl_job_id);

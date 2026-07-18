@@ -5,9 +5,12 @@ from gtm_research_agent.core.exceptions import (
     AnalysisJobNotFoundError,
     CrawlJobNotReadyError,
     FetchError,
+    ICPProfileNotFoundError,
     JobNotFoundError,
     LLMConfigurationError,
     LLMError,
+    NotionConfigurationError,
+    NotionError,
     PageTooLargeError,
     RobotsDisallowedError,
 )
@@ -88,6 +91,23 @@ def register_exception_handlers(app: FastAPI) -> None:
             content=_error_content(exc, job_id=exc.job_id),
         )
 
+    @app.exception_handler(ICPProfileNotFoundError)
+    async def icp_profile_not_found_handler(
+        _request: Request,
+        exc: ICPProfileNotFoundError,
+    ) -> JSONResponse:
+        logger.info(
+            "icp profile not found",
+            extra={
+                "event": "icp_profile_lookup_missing",
+                "error": str(exc),
+            },
+        )
+        return JSONResponse(
+            status_code=404,
+            content=_error_content(exc, profile_id=exc.profile_id),
+        )
+
     @app.exception_handler(CrawlJobNotReadyError)
     async def crawl_job_not_ready_handler(
         _request: Request,
@@ -130,4 +150,33 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=502,
             content=_error_content(exc),
+        )
+
+    @app.exception_handler(NotionConfigurationError)
+    async def notion_configuration_error_handler(
+        _request: Request,
+        exc: NotionConfigurationError,
+    ) -> JSONResponse:
+        logger.warning(
+            "notion configuration error",
+            extra={"event": "notion_configuration_error", "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=503,
+            content=_error_content(exc),
+        )
+
+    @app.exception_handler(NotionError)
+    async def notion_error_handler(_request: Request, exc: NotionError) -> JSONResponse:
+        logger.warning(
+            "notion error",
+            extra={
+                "event": "notion_error",
+                "error": str(exc),
+                "status_code": exc.status_code,
+            },
+        )
+        return JSONResponse(
+            status_code=502,
+            content=_error_content(exc, status_code=exc.status_code),
         )

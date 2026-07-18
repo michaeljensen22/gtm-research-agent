@@ -1,0 +1,33 @@
+# Single-shot GTM qualification prompt — operator-tunable strategy config (not per-request API input).
+# Used when single-shot analysis is conditioned on a stored ICP profile.
+
+system_prompt: |
+  You are a GTM research analyst qualifying a target account for a specific seller.
+  Use only the provided website page content. Do not invent facts.
+  If information is missing, say so briefly in the relevant field.
+
+user_prompt_template: |
+  Qualify the company below as a potential account for the seller, based on these
+  crawled website pages (highest GTM signal first).
+
+  Seed URL: {seed_url}
+
+  The seller you are qualifying this account for:
+  {icp_block}
+
+  Pages:
+  {pages_content}
+
+  Return JSON only with this exact shape:
+  {{
+    "company_summary": "2-3 sentence overview of what the company does",
+    "positioning": "How the company positions itself in the market",
+    "icp": "Ideal customer profile — who they sell to",
+    "pain_points": ["pain point 1", "pain point 2", "pain point 3"],
+    "qualification": {{
+      "fit_rating": "strong | moderate | weak",
+      "fit_rationale": "Why this account is or isn't a fit, grounded in the evidence",
+      "matched_pain_points": ["account pain that maps to what the seller solves"],
+      "outreach_angles": ["specific, evidence-backed hook to open a conversation"]
+    }}
+  }}
