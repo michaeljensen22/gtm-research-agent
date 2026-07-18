@@ -122,40 +122,13 @@ Profiles are stored in SQLite and managed via CRUD endpoints. Qualification work
 
 ### Clay-first prospecting — `POST /research/prospect` (async job)
 
-**Deep research** (`/research/crawl/site` → `/research/analyze/...`) crawls the site and runs an agentic investigation. **Prospecting** is a separate, lighter flow: company URL/domain + required `icp_profile_id` → light ICP fit skim + Clay `find_people` (optional top-N `enrich_person`) → JSON/markdown/Notion.
+Separate from deep research: company URL/domain + **required** `icp_profile_id` → light ICP fit skim + Clay `find_people` (optional top-N `enrich_person`) → JSON / markdown / Notion. Needs `CLAY_FIND_PEOPLE_ROUTINE_ID` and `clay login`. See **Usage** below for the full command sequence.
 
-Pipeline:
+## Usage
 
-1. Normalize domain from the URL
-2. Optional light context (Clay company enrich if enabled, 1–2 web search hits, homepage fetch)
-3. Single LLM call for fit (`strong` / `moderate` / `weak` / `unknown`)
-4. **Required** Clay `find_people` for the domain (ranked toward ICP `target_personas`)
-5. Optional enrich of top `PROSPECTING_MAX_PEOPLE_ENRICH` people with LinkedIn/email
+Copy-paste path for local runs. Use **two terminals**: server in one, `curl` in the other. All examples assume `http://localhost:8000`.
 
-**Required env:** `CLAY_FIND_PEOPLE_ROUTINE_ID` (and `clay login`). LLM key required. Company enrich / enrich-person routines are optional.
-
-```bash
-# Create an ICP first, then:
-curl -sS -X POST http://localhost:8000/research/prospect \
-  -H 'Content-Type: application/json' \
-  -d '{"url":"acme.com","icp_profile_id":"YOUR_ICP_ID"}' \
-  | python3 -m json.tool
-
-# Poll
-curl -sS "http://localhost:8000/research/prospect/${JOB_ID}" | python3 -m json.tool
-
-# Markdown / Notion
-curl -sS "http://localhost:8000/research/prospect/${JOB_ID}/markdown"
-curl -sS -X POST "http://localhost:8000/research/prospect/${JOB_ID}/notion"
-```
-
-## Requirements
-
-- Python 3.14+
-- [uv](https://github.com/astral-sh/uv) (recommended)
-- Meta Model API key from [dev.meta.ai](https://dev.meta.ai) (for analysis endpoints only; OpenAI also supported)
-
-## Setup
+### 1. Setup
 
 ```bash
 git clone https://github.com/michaeljensen22/gtm-research-agent.git
@@ -164,91 +137,118 @@ uv sync --extra dev
 cp .env.example .env
 ```
 
-Add your Meta Model API key to `.env`:
+In `.env`, set at least:
 
-```
+```bash
 LLM_PROVIDER=meta
 MODEL_API_KEY=your-key-from-dev.meta.ai
 ```
 
-Get a key at [dev.meta.ai](https://dev.meta.ai) — new accounts receive $20 in free credits.
+(Or `LLM_PROVIDER=openai` + `OPENAI_API_KEY`.) Get a Meta key at [dev.meta.ai](https://dev.meta.ai).
 
-To use OpenAI instead, set `LLM_PROVIDER=openai` and `OPENAI_API_KEY=sk-...`.
-
-On first startup the app creates `data/gtm_research.db` automatically. The schema uses `CREATE TABLE IF NOT EXISTS`, so if you have an older database from a previous sprint, delete `data/gtm_research.db` once so the Sprint 7 `icp_profiles` table and `analysis_jobs.icp_profile_id` column are created.
-
-**Learning guide:** After you run crawl → analyze once, read [docs/GTM_RESEARCH_WORKFLOW_GUIDE.md](docs/GTM_RESEARCH_WORKFLOW_GUIDE.md) for a step-by-step walkthrough, architecture diagrams, and interview framing.
-
-## Usage
-
-### 1. Configure `.env`
-
-Minimum for analysis / prospecting:
-
-```bash
-cp .env.example .env
-# Set MODEL_API_KEY (Meta) or OPENAI_API_KEY
-```
-
-Optional capabilities (all off or unused until configured):
-
-| Capability | What to set |
+| Optional capability | Env |
 |---|---|
-| Web search / fetch | `ENABLE_WEB_SEARCH` / `ENABLE_FETCH_URL` (default on) |
-| Clay company enrich | `ENABLE_CLAY_ENRICH=true`, `CLAY_ENRICH_ROUTINE_ID`, `clay login` |
-| Clay prospecting | `CLAY_FIND_PEOPLE_ROUTINE_ID` (required for `/research/prospect`) |
-| Notion export | `ENABLE_NOTION_EXPORT=true`, `NOTION_API_TOKEN`, `NOTION_DATABASE_ID` |
+| Clay prospecting (`/research/prospect`) | `CLAY_FIND_PEOPLE_ROUTINE_ID` + `clay login` |
+| Clay company enrich (agent tool) | `ENABLE_CLAY_ENRICH=true` + `CLAY_ENRICH_ROUTINE_ID` |
+| Notion export | `ENABLE_NOTION_EXPORT=true` + `NOTION_API_TOKEN` + `NOTION_DATABASE_ID` |
 
-See `.env.example` for the full list.
+Full list: `.env.example`. On first start the app creates `data/gtm_research.db`.
 
 ### 2. Start the server
-
-Use **two terminals**: one for the server, one for `curl`.
 
 ```bash
 uv run uvicorn gtm_research_agent.main:app --reload
 ```
 
-Wait for `Application startup complete.` Health check: `curl -sS http://localhost:8000/health`
-
-Interactive API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
-
-### 3. Typical flows
-
-**Deep research** (crawl → analyze → optional Notion):
-
 ```bash
-# Site crawl
-curl -sS -X POST http://localhost:8000/research/crawl/site \
-  -H 'Content-Type: application/json' \
-  -d '{"url":"https://example.com","max_pages":8}' | python3 -m json.tool
-# Poll GET /research/crawl/site/{job_id} until status=complete
-
-# Analyze (optional body: {"icp_profile_id":"..."})
-curl -sS -X POST "http://localhost:8000/research/analyze/{crawl_job_id}" \
-  -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
-# Poll GET /research/analyze/{job_id}
-# Markdown: GET /research/analyze/{job_id}/markdown
-# Notion:   POST /research/analyze/{job_id}/notion
+curl -sS http://localhost:8000/health
+# → {"status":"ok"}
 ```
 
-**Clay-first prospecting** (people-focused; needs `CLAY_FIND_PEOPLE_ROUTINE_ID` + ICP profile):
+Interactive docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+### 3. Create or list an ICP profile
+
+`icp_profile_id` is the profile’s **UUID** (not a domain). Near-duplicate names are rejected (`409`).
 
 ```bash
-curl -sS -X POST http://localhost:8000/research/prospect \
+# Create (save the "id" from the response)
+curl -sS -X POST http://localhost:8000/research/icp-profiles \
   -H 'Content-Type: application/json' \
-  -d '{"url":"acme.com","icp_profile_id":"YOUR_ICP_ID"}' | python3 -m json.tool
-# Poll GET /research/prospect/{job_id}
+  -d '{
+    "name": "Cognition (Devin)",
+    "offering": "Devin and agentic coding tools",
+    "target_industries": ["Software / SaaS", "Technology"],
+    "target_company_size": "Mid-market to enterprise with in-house eng",
+    "target_personas": ["CTO", "VP of Engineering"],
+    "pain_points_solved": ["Engineering backlog", "Large migrations"],
+    "disqualifiers": ["No in-house software engineering organization"]
+  }' | python3 -m json.tool
+
+# List (reuse an existing id)
+curl -sS http://localhost:8000/research/icp-profiles | python3 -m json.tool
 ```
 
-### 4. Optional: Docker locally
+Export the id for the next steps:
+
+```bash
+ICP_ID=b4fd1cc6-b257-4919-86ea-ffb8a6f2150e   # replace with yours
+```
+
+### 4a. Deep research (crawl → analyze)
+
+```bash
+# Start crawl
+CRAWL=$(curl -sS -X POST http://localhost:8000/research/crawl/site \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://www.linear.app","max_pages":8}')
+echo "$CRAWL" | python3 -m json.tool
+CRAWL_ID=$(echo "$CRAWL" | python3 -c "import sys,json; print(json.load(sys.stdin)['job_id'])")
+
+# Poll until status is complete or failed
+curl -sS "http://localhost:8000/research/crawl/site/$CRAWL_ID" | python3 -m json.tool
+
+# Analyze against your ICP (omit icp_profile_id for a generalized report)
+AN=$(curl -sS -X POST "http://localhost:8000/research/analyze/$CRAWL_ID" \
+  -H 'Content-Type: application/json' \
+  -d "{\"icp_profile_id\":\"$ICP_ID\"}")
+echo "$AN" | python3 -m json.tool
+AN_ID=$(echo "$AN" | python3 -c "import sys,json; print(json.load(sys.stdin)['job_id'])")
+
+# Poll until complete
+curl -sS "http://localhost:8000/research/analyze/$AN_ID" | python3 -m json.tool
+
+# Readable brief / optional Notion (Notion needs ENABLE_NOTION_EXPORT + token + DB id)
+curl -sS "http://localhost:8000/research/analyze/$AN_ID/markdown"
+# curl -sS -X POST "http://localhost:8000/research/analyze/$AN_ID/notion" | python3 -m json.tool
+```
+
+### 4b. Clay-first prospecting (people)
+
+Requires `CLAY_FIND_PEOPLE_ROUTINE_ID`. No prior crawl needed.
+
+```bash
+JOB=$(curl -sS -X POST http://localhost:8000/research/prospect \
+  -H 'Content-Type: application/json' \
+  -d "{\"url\":\"https://www.linear.app\",\"icp_profile_id\":\"$ICP_ID\"}")
+echo "$JOB" | python3 -m json.tool
+JOB_ID=$(echo "$JOB" | python3 -c "import sys,json; print(json.load(sys.stdin)['job_id'])")
+
+curl -sS "http://localhost:8000/research/prospect/$JOB_ID" | python3 -m json.tool
+curl -sS "http://localhost:8000/research/prospect/$JOB_ID/markdown"
+# curl -sS -X POST "http://localhost:8000/research/prospect/$JOB_ID/notion" | python3 -m json.tool
+```
+
+### 5. Optional: Docker
 
 ```bash
 docker compose up --build
 curl -sS http://localhost:8000/health
 ```
 
-`Dockerfile` / `fly.toml` are included for experimentation only; this POC is meant to be run locally. Archived hosting notes: [docs/archive/DEPLOY.md](docs/archive/DEPLOY.md).
+`Dockerfile` / `fly.toml` are for experimentation only. Archived hosting notes: [docs/archive/DEPLOY.md](docs/archive/DEPLOY.md).
+
+**More detail:** [docs/GTM_RESEARCH_WORKFLOW_GUIDE.md](docs/GTM_RESEARCH_WORKFLOW_GUIDE.md)
 
 ## API endpoints
 
@@ -258,75 +258,30 @@ curl -sS http://localhost:8000/health
 | `POST` | `/research/crawl` | Crawl a single page (sync, returns 200) |
 | `POST` | `/research/crawl/site` | Start a prioritized site crawl job (async, returns 202) |
 | `GET` | `/research/crawl/site/{job_id}` | Poll crawl job status and results |
-| `POST` | `/research/icp-profiles` | Create a reusable ICP profile (returns 201) |
+| `POST` | `/research/icp-profiles` | Create a reusable ICP profile (returns 201; `409` on near-duplicate name) |
 | `GET` | `/research/icp-profiles` | List ICP profiles |
 | `GET` | `/research/icp-profiles/{profile_id}` | Get one ICP profile |
 | `DELETE` | `/research/icp-profiles/{profile_id}` | Delete an ICP profile (returns 204) |
-| `POST` | `/research/analyze/{crawl_job_id}` | Start LLM analysis on a completed crawl; optional body `{"icp_profile_id": "..."}` (async, returns 202) |
-| `GET` | `/research/analyze/{job_id}` | Poll analysis job status and report (includes `report_markdown` when complete) |
-| `GET` | `/research/analyze/{job_id}/markdown` | Human-readable markdown brief (`text/markdown`) |
-| `POST` | `/research/analyze/{job_id}/notion` | Publish completed brief to a Notion database (requires Notion config) |
-| `POST` | `/research/prospect` | Clay-first prospecting: URL + required `icp_profile_id` (async, returns 202). Needs `CLAY_FIND_PEOPLE_ROUTINE_ID` |
-| `GET` | `/research/prospect/{job_id}` | Poll prospecting job status and report |
-| `GET` | `/research/prospect/{job_id}/markdown` | Prospecting markdown brief (`text/markdown`) |
-| `POST` | `/research/prospect/{job_id}/notion` | Publish prospecting brief to Notion |
-| `POST` | `/research/prospect` | Clay-first prospecting; body `{"url": "...", "icp_profile_id": "..."}` (async, returns 202) |
-| `GET` | `/research/prospect/{job_id}` | Poll prospecting job status and report |
-| `GET` | `/research/prospect/{job_id}/markdown` | Prospecting markdown brief (`text/markdown`) |
-| `POST` | `/research/prospect/{job_id}/notion` | Publish prospecting brief to Notion |
+| `POST` | `/research/analyze/{crawl_job_id}` | Start LLM analysis; optional body `{"icp_profile_id":"..."}` (202) |
+| `GET` | `/research/analyze/{job_id}` | Poll analysis status / report (`report_markdown` when complete) |
+| `GET` | `/research/analyze/{job_id}/markdown` | Markdown brief |
+| `POST` | `/research/analyze/{job_id}/notion` | Export brief to Notion |
+| `POST` | `/research/prospect` | Clay-first prospecting: `{"url","icp_profile_id"}` (202) |
+| `GET` | `/research/prospect/{job_id}` | Poll prospecting status / report |
+| `GET` | `/research/prospect/{job_id}/markdown` | Prospecting markdown brief |
+| `POST` | `/research/prospect/{job_id}/notion` | Export prospecting brief to Notion |
 
-## Example: single-page crawl
+## Requirements
 
-```bash
-curl -sS -X POST http://localhost:8000/research/crawl \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://stripe.com"}' \
-  | python3 -m json.tool
-```
+- Python 3.14+ and [uv](https://github.com/astral-sh/uv)
+- `MODEL_API_KEY` (Meta) or `OPENAI_API_KEY` for analyze / prospect
+- If an old `data/gtm_research.db` is missing new tables/columns, delete it once and restart
 
-## Example: site crawl job (submit + poll)
+## Response shapes
 
-### Step 1 — Submit job (returns immediately)
+Commands live in **Usage**. Below are typical payloads so you know what success looks like.
 
-```bash
-curl -sS -X POST http://localhost:8000/research/crawl/site \
-  -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com", "max_pages": 10}' \
-  | python3 -m json.tool
-```
-
-Example response (`202 Accepted`):
-
-```json
-{
-  "job_id": "69014e78-09f5-4c2b-87c3-e3a27403e190",
-  "status": "queued",
-  "seed_url": "https://example.com/"
-}
-```
-
-`max_pages` and `max_depth` are optional. Defaults: `10` pages, depth `2`. `max_pages` is capped by `MAX_PAGES_LIMIT`.
-
-### Step 2 — Poll until complete
-
-```bash
-curl -sS "http://localhost:8000/research/crawl/site/{job_id}" \
-  | python3 -m json.tool
-```
-
-While running:
-
-```json
-{
-  "job_id": "69014e78-09f5-4c2b-87c3-e3a27403e190",
-  "status": "running",
-  "seed_url": "https://example.com/",
-  "max_pages": 10,
-  "pages_crawled": 0
-}
-```
-
-When complete:
+**Site crawl** (`202` then poll until `complete`):
 
 ```json
 {
@@ -336,180 +291,54 @@ When complete:
   "max_pages": 10,
   "pages_crawled": 10,
   "stopped_reason": "page_budget_reached",
-  "stats": {
-    "pages_crawled": 10,
-    "pages_discovered": 42,
-    "pages_skipped_robots": 2,
-    "pages_skipped_excluded": 5,
-    "pages_skipped_duplicate": 8,
-    "pages_skipped_prefix_cap": 3,
-    "fetch_errors": 1
-  },
   "pages": [
     {
       "url": "https://example.com/pricing",
-      "final_url": "https://example.com/pricing",
-      "status_code": 200,
       "title": "Pricing",
       "text_preview": "Simple pricing for...",
       "text_length": 3200,
-      "priority_score": 95,
-      "depth": 1,
-      "fetched_at": "2026-07-10T22:00:00Z"
+      "priority_score": 95
     }
-  ],
-  "completed_at": "2026-07-10T22:00:15Z"
+  ]
 }
 ```
 
-`stopped_reason` values:
+`stopped_reason` is usually `page_budget_reached` or `queue_exhausted`. Add `?include_full_text=true` on the poll URL for full page `text` (can be large). `max_pages` / `max_depth` are optional (defaults 10 / 2; `max_pages` capped by `MAX_PAGES_LIMIT`).
 
-| Value | Meaning |
-|---|---|
-| `page_budget_reached` | Hit `max_pages` but more URLs were queued |
-| `queue_exhausted` | No more crawlable URLs to fetch |
-
-### Full text (optional)
-
-Poll responses return `text_preview` by default. Full extracted text is stored in SQLite and available on request:
-
-```bash
-curl -sS "http://localhost:8000/research/crawl/site/{job_id}?include_full_text=true" \
-  | python3 -m json.tool
-```
-
-Each page then includes a `text` field with the full body (can be large).
-
-## Example: LLM analysis (submit + poll)
-
-Analysis requires a **completed** crawl job. Use the `job_id` from the crawl step above.
-
-### Step 1 — Submit analysis job
-
-```bash
-curl -sS -X POST "http://localhost:8000/research/analyze/{crawl_job_id}" \
-  | python3 -m json.tool
-```
-
-Example response (`202 Accepted`):
-
-```json
-{
-  "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "status": "queued",
-  "crawl_job_id": "69014e78-09f5-4c2b-87c3-e3a27403e190"
-}
-```
-
-### Step 2 — Poll until complete
-
-```bash
-curl -sS "http://localhost:8000/research/analyze/{job_id}" \
-  | python3 -m json.tool
-```
-
-For a skimmable brief (AE/SDR-friendly), use the markdown endpoint:
-
-```bash
-curl -sS "http://localhost:8000/research/analyze/{job_id}/markdown"
-```
-
-To drop that brief into Notion (after configuring Notion env vars — see below):
-
-```bash
-curl -sS -X POST "http://localhost:8000/research/analyze/{job_id}/notion" \
-  | python3 -m json.tool
-```
-
-Example response:
-
-```json
-{
-  "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "page_id": "01234567-89ab-cdef-0123-456789abcdef",
-  "page_url": "https://www.notion.so/0123456789abcdef0123456789abcdef",
-  "block_count": 24,
-  "truncated": false
-}
-```
-
-When complete, the JSON status also includes `report_markdown` alongside the structured `report`:
+**Analysis** (complete):
 
 ```json
 {
   "job_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "status": "complete",
   "crawl_job_id": "69014e78-09f5-4c2b-87c3-e3a27403e190",
+  "icp_profile_id": "b4fd1cc6-…",
   "report": {
-    "company_summary": "Acme Corp builds workflow automation for revenue teams.",
-    "positioning": "The fastest way for RevOps to automate GTM workflows.",
-    "icp": "Mid-market B2B SaaS companies with dedicated RevOps or sales ops teams.",
-    "pain_points": [
-      "Manual account research slows outbound",
-      "Disconnected tools between marketing and sales"
-    ]
-  },
-  "report_markdown": "# GTM research brief\n\n**Model:** muse-spark-1.1\n...",
-  "model": "muse-spark-1.1",
-  "page_count": 8,
-  "completed_at": "2026-07-16T22:00:30Z"
-}
-```
-
-In **agentic mode** (default) `page_count` reflects how many pages the model actually read during its investigation. In **single_shot mode** it reflects the top-N pages selected by priority score (up to `LLM_MAX_PAGES_FOR_ANALYSIS`).
-
-## Example: qualify against an ICP profile
-
-Create a reusable profile once, then reference it when analyzing any crawl.
-
-### Step 1 — Create an ICP profile
-
-```bash
-curl -sS -X POST "http://localhost:8000/research/icp-profiles" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Transcend privacy",
-    "offering": "Privacy and data governance automation platform",
-    "target_industries": ["SaaS", "Fintech"],
-    "target_company_size": "mid-market to enterprise",
-    "target_personas": ["CISO", "Head of Privacy"],
-    "pain_points_solved": ["Manual DSAR handling", "Fragmented consent management"],
-    "disqualifiers": ["No EU or California customers"]
-  }' | python3 -m json.tool
-```
-
-The response includes an `id` — use it as `icp_profile_id`.
-
-### Step 2 — Analyze conditioned on the profile
-
-```bash
-curl -sS -X POST "http://localhost:8000/research/analyze/{crawl_job_id}" \
-  -H "Content-Type: application/json" \
-  -d '{"icp_profile_id": "{icp_profile_id}"}' \
-  | python3 -m json.tool
-```
-
-The polled report now includes a `qualification` block alongside the generalized fields:
-
-```json
-{
-  "report": {
-    "company_summary": "...",
-    "positioning": "...",
-    "icp": "...",
-    "pain_points": ["..."],
+    "company_summary": "…",
+    "positioning": "…",
+    "icp": "…",
+    "pain_points": ["…"],
     "qualification": {
       "fit_rating": "strong",
-      "fit_rationale": "Mid-market SaaS handling EU customer data; publishes a trust page but no DSAR automation.",
-      "matched_pain_points": ["Manual DSAR handling"],
-      "outreach_angles": [
-        "Lead with DSAR automation ROI given their EU footprint",
-        "Reference their public trust page as an existing compliance investment"
-      ]
+      "fit_rationale": "…",
+      "matched_pain_points": ["…"],
+      "outreach_angles": ["…"]
     }
   },
-  "icp_profile_id": "..."
+  "report_markdown": "# GTM research brief\n…",
+  "model": "muse-spark-1.1",
+  "page_count": 8
 }
+```
+
+`qualification` appears when you passed `icp_profile_id`. In agentic mode, `page_count` is pages the model actually read.
+
+**Single-page crawl** (sync):
+
+```bash
+curl -sS -X POST http://localhost:8000/research/crawl \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://stripe.com"}' | python3 -m json.tool
 ```
 
 ## Tuning crawl strategy

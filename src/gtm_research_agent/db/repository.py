@@ -11,8 +11,9 @@ from gtm_research_agent.models.analysis import (
     QualificationAssessment,
     TargetPersona,
 )
-from gtm_research_agent.models.icp import ICPProfile
+from gtm_research_agent.models.icp import ICPProfile, icp_name_dedupe_key
 from gtm_research_agent.models.prospecting import ProspectPerson, ProspectingReport
+from gtm_research_agent.core.exceptions import ICPProfileConflictError
 
 def _resolve_schema_path() -> Path:
     """Locate db/schema.sql for editable/src layouts and container WORKDIR=/app."""
@@ -267,8 +268,75 @@ def _deserialize_prospecting_report(raw: str) -> ProspectingReport:
 
 
 def init_connection(connection: sqlite3.Connection) -> None:
+    connection.row_factory = sqlite3.Row
     connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    _migrate_icp_profile_name_keys(connection)
     connection.commit()
+
+
+def _migrate_icp_profile_name_keys(connection: sqlite3.Connection) -> None:
+    """Backfill ``name_key``, collapse near-duplicates, and enforce uniqueness."""
+    columns = {
+        row[1] for row in connection.execute("PRAGMA table_info(icp_profiles)").fetchall()
+    }
+    if not columns:
+        return
+    if "name_key" not in columns:
+        connection.execute(
+            "ALTER TABLE icp_profiles ADD COLUMN name_key TEXT NOT NULL DEFAULT ''"
+        )
+
+    rows = connection.execute(
+        "SELECT id, name, created_at FROM icp_profiles ORDER BY created_at DESC, id ASC"
+    ).fetchall()
+    keep_by_key: dict[str, str] = {}
+    duplicate_ids: list[str] = []
+    for row in rows:
+        key = icp_name_dedupe_key(row["name"])
+        connection.execute(
+            "UPDATE icp_profiles SET name_key = ? WHERE id = ?",
+            (key, row["id"]),
+        )
+        if not key:
+            continue
+        if key not in keep_by_key:
+            keep_by_key[key] = row["id"]
+        elif keep_by_key[key] != row["id"]:
+            duplicate_ids.append(row["id"])
+
+    for duplicate_id in duplicate_ids:
+        keep_id = None
+        key_row = connection.execute(
+            "SELECT name_key FROM icp_profiles WHERE id = ?",
+            (duplicate_id,),
+        ).fetchone()
+        if key_row is not None:
+            keep_id = keep_by_key.get(key_row["name_key"])
+        if keep_id and keep_id != duplicate_id:
+            connection.execute(
+                "UPDATE analysis_jobs SET icp_profile_id = ? WHERE icp_profile_id = ?",
+                (keep_id, duplicate_id),
+            )
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "prospecting_jobs" in tables:
+                connection.execute(
+                    "UPDATE prospecting_jobs SET icp_profile_id = ? WHERE icp_profile_id = ?",
+                    (keep_id, duplicate_id),
+                )
+            connection.execute("DELETE FROM icp_profiles WHERE id = ?", (duplicate_id,))
+
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_icp_profiles_name_key
+            ON icp_profiles(name_key)
+            WHERE name_key != ''
+        """
+    )
 
 
 def init_database(database_path: str) -> None:
@@ -664,30 +732,52 @@ class ICPProfileRepository:
         pain_points_solved: list[str],
         disqualifiers: list[str],
     ) -> ICPProfile:
+        name_key = icp_name_dedupe_key(name)
+        if name_key:
+            existing = self.find_by_name_key(name_key)
+            if existing is not None:
+                raise ICPProfileConflictError(
+                    f"ICP profile already exists for '{existing.name}' "
+                    f"(normalized key '{name_key}'). Use id={existing.id} or DELETE the "
+                    "existing profile first.",
+                    profile_id=existing.id,
+                    name_key=name_key,
+                )
+
         profile_id = str(uuid.uuid4())
         created_at = _utc_now()
 
-        self._connection.execute(
-            """
-            INSERT INTO icp_profiles (
-                id, name, offering, target_industries, target_company_size,
-                target_personas, pain_points_solved, disqualifiers, created_at
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO icp_profiles (
+                    id, name, name_key, offering, target_industries, target_company_size,
+                    target_personas, pain_points_solved, disqualifiers, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    profile_id,
+                    name,
+                    name_key,
+                    offering,
+                    json.dumps(target_industries),
+                    target_company_size,
+                    json.dumps(target_personas),
+                    json.dumps(pain_points_solved),
+                    json.dumps(disqualifiers),
+                    _format_timestamp(created_at),
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                profile_id,
-                name,
-                offering,
-                json.dumps(target_industries),
-                target_company_size,
-                json.dumps(target_personas),
-                json.dumps(pain_points_solved),
-                json.dumps(disqualifiers),
-                _format_timestamp(created_at),
-            ),
-        )
-        self._connection.commit()
+            self._connection.commit()
+        except sqlite3.IntegrityError as exc:
+            existing = self.find_by_name_key(name_key) if name_key else None
+            raise ICPProfileConflictError(
+                f"ICP profile name conflicts with an existing profile"
+                + (f" (id={existing.id})" if existing else ""),
+                profile_id=existing.id if existing else None,
+                name_key=name_key or None,
+            ) from exc
 
         return ICPProfile(
             id=profile_id,
@@ -700,6 +790,18 @@ class ICPProfileRepository:
             disqualifiers=list(disqualifiers),
             created_at=created_at,
         )
+
+    def find_by_name_key(self, name_key: str) -> ICPProfile | None:
+        key = (name_key or "").strip()
+        if not key:
+            return None
+        row = self._connection.execute(
+            "SELECT * FROM icp_profiles WHERE name_key = ? LIMIT 1",
+            (key,),
+        ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_profile(row)
 
     def get(self, profile_id: str) -> ICPProfile | None:
         row = self._connection.execute(

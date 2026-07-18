@@ -1,5 +1,24 @@
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
+
+
+def icp_name_dedupe_key(name: str) -> str:
+    """Normalize an ICP name into a stable dedupe key.
+
+    Collapses unicode dashes and whitespace, lowercases, then keeps the label
+    before an em/en/ascii dash separator so near-duplicates like
+    ``Cognition (Devin) — AI software engineers`` and
+    ``Cognition (Devin) - AI coding agents`` share one key.
+    """
+    text = unicodedata.normalize("NFKC", (name or "").strip()).lower()
+    for dash in ("\u2014", "\u2013", "\u2212"):
+        text = text.replace(dash, "-")
+    text = re.sub(r"\s+", " ", text).strip()
+    if " - " in text:
+        text = text.split(" - ", 1)[0].strip()
+    return text
 
 
 @dataclass(frozen=True)

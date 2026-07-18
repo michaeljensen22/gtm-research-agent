@@ -62,6 +62,21 @@ class ICPProfileNotFoundError(Exception):
         super().__init__(message)
 
 
+class ICPProfileConflictError(Exception):
+    """Raised when creating an ICP profile that duplicates an existing name key."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        profile_id: str | None = None,
+        name_key: str | None = None,
+    ):
+        self.profile_id = profile_id
+        self.name_key = name_key
+        super().__init__(message)
+
+
 class CrawlJobNotReadyError(Exception):
     """Raised when a crawl job is not complete enough for analysis."""
 

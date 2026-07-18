@@ -30,6 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_crawled_pages_job_id ON crawled_pages(job_id);
 CREATE TABLE IF NOT EXISTS icp_profiles (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    name_key TEXT NOT NULL DEFAULT '',
     offering TEXT NOT NULL,
     target_industries TEXT NOT NULL DEFAULT '[]',
     target_company_size TEXT NOT NULL DEFAULT '',

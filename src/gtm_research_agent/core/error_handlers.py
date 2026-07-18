@@ -6,6 +6,7 @@ from gtm_research_agent.core.exceptions import (
     ClayConfigurationError,
     CrawlJobNotReadyError,
     FetchError,
+    ICPProfileConflictError,
     ICPProfileNotFoundError,
     JobNotFoundError,
     LLMConfigurationError,
@@ -126,6 +127,25 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=404,
             content=_error_content(exc, profile_id=exc.profile_id),
+        )
+
+    @app.exception_handler(ICPProfileConflictError)
+    async def icp_profile_conflict_handler(
+        _request: Request,
+        exc: ICPProfileConflictError,
+    ) -> JSONResponse:
+        logger.info(
+            "icp profile conflict",
+            extra={
+                "event": "icp_profile_conflict",
+                "profile_id": exc.profile_id,
+                "name_key": exc.name_key,
+                "error": str(exc),
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content=_error_content(exc, profile_id=exc.profile_id, name_key=exc.name_key),
         )
 
     @app.exception_handler(CrawlJobNotReadyError)
