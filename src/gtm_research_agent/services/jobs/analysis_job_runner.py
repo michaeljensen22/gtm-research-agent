@@ -20,7 +20,10 @@ from gtm_research_agent.models.analysis import AnalysisReport
 from gtm_research_agent.models.icp import ICPProfile
 from gtm_research_agent.services.analysis.agentic_analyzer import analyze_company_pages_agentic
 from gtm_research_agent.services.analysis.analyzer import analyze_company_pages
-from gtm_research_agent.services.analysis.clay_enrich import build_clay_provider
+from gtm_research_agent.services.analysis.clay_enrich import (
+    build_clay_provider,
+    is_clay_company_enrich_ready,
+)
 from gtm_research_agent.services.analysis.job_boards import build_job_board_provider
 from gtm_research_agent.services.analysis.page_selector import select_pages_for_analysis
 from gtm_research_agent.services.analysis.url_fetcher import build_page_fetcher
@@ -231,6 +234,7 @@ def _run_analysis(
         page_fetcher=build_page_fetcher(settings),
         clay_provider=build_clay_provider(settings),
         job_board_provider=build_job_board_provider(settings),
+        clay_company_enrich_enabled=is_clay_company_enrich_ready(settings),
         clay_find_people_enabled=bool(settings.clay_find_people_routine_id.strip()),
         clay_enrich_person_enabled=bool(settings.clay_enrich_person_routine_id.strip()),
     )

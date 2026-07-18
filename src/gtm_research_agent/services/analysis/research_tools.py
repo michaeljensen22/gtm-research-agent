@@ -154,6 +154,7 @@ class ResearchToolbox:
     clay_provider: ClayEnrichmentProvider | None = None
     job_board_provider: JobBoardProvider | None = None
     job_board_max_jobs: int = 25
+    clay_company_enrich_enabled: bool = True
     clay_find_people_enabled: bool = False
     clay_enrich_person_enabled: bool = False
     clay_entity_type: str = "company"
@@ -323,54 +324,55 @@ class ResearchToolbox:
             )
 
         if self.clay_provider is not None:
-            schemas.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": CLAY_ENRICH_TOOL,
-                        "description": (
-                            "Enrich a company via Clay (a PAID GTM data platform) to get "
-                            "firmographics, headcount, tech stack, funding, and contacts "
-                            "that are NOT published on the company's website. Use this "
-                            "sparingly, for gaps the crawl and web_search can't fill, "
-                            "before submit_report. Runs asynchronously and may take a few "
-                            "seconds. Returns {domain, status, data, credits_used, error}; "
-                            "status is 'ok', 'error', or 'timeout'. This tool may be "
-                            "absent when enrichment is disabled or unconfigured."
-                        ),
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "domain": {
-                                    "type": "string",
-                                    "description": (
-                                        "The company's domain, e.g. 'acme.com' "
-                                        "(bare domain preferred over a full URL)."
-                                    ),
+            if self.clay_company_enrich_enabled:
+                schemas.append(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": CLAY_ENRICH_TOOL,
+                            "description": (
+                                "Enrich a company via Clay (a PAID GTM data platform) to get "
+                                "firmographics, headcount, tech stack, funding, and contacts "
+                                "that are NOT published on the company's website. Use this "
+                                "sparingly, for gaps the crawl and web_search can't fill, "
+                                "before submit_report. Runs asynchronously and may take a few "
+                                "seconds. Returns {domain, status, data, credits_used, error}; "
+                                "status is 'ok', 'error', or 'timeout'. This tool may be "
+                                "absent when enrichment is disabled or unconfigured."
+                            ),
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    "domain": {
+                                        "type": "string",
+                                        "description": (
+                                            "The company's domain, e.g. 'acme.com' "
+                                            "(bare domain preferred over a full URL)."
+                                        ),
+                                    },
+                                    "entity_type": {
+                                        "type": "string",
+                                        "enum": list(_CLAY_ENTITY_TYPES),
+                                        "description": (
+                                            "What to enrich (default "
+                                            f"'{self.clay_entity_type}')."
+                                        ),
+                                    },
+                                    "fields": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                        "description": (
+                                            "Optional hint of attributes wanted, e.g. "
+                                            "firmographics, headcount, tech_stack, funding, "
+                                            "contacts."
+                                        ),
+                                    },
                                 },
-                                "entity_type": {
-                                    "type": "string",
-                                    "enum": list(_CLAY_ENTITY_TYPES),
-                                    "description": (
-                                        "What to enrich (default "
-                                        f"'{self.clay_entity_type}')."
-                                    ),
-                                },
-                                "fields": {
-                                    "type": "array",
-                                    "items": {"type": "string"},
-                                    "description": (
-                                        "Optional hint of attributes wanted, e.g. "
-                                        "firmographics, headcount, tech_stack, funding, "
-                                        "contacts."
-                                    ),
-                                },
+                                "required": ["domain"],
                             },
-                            "required": ["domain"],
                         },
-                    },
-                }
-            )
+                    }
+                )
 
             if self.clay_find_people_enabled:
                 schemas.append(
@@ -745,7 +747,7 @@ class ResearchToolbox:
 
     def _clay_enrich(self, domain: str, entity_type: Any, fields: Any) -> str:
         domain = domain.strip()
-        if self.clay_provider is None:
+        if self.clay_provider is None or not self.clay_company_enrich_enabled:
             return json.dumps({"error": "clay_enrich is not available"})
         if not domain:
             return json.dumps(

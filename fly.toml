@@ -1,14 +1,13 @@
-# Fly.io deploy config for gtm.callmejensen.com
-# Docs: docs/DEPLOY.md
+# Optional Fly.io config for experimentation (not part of the POC workflow).
+# Prefer local: uv run uvicorn gtm_research_agent.main:app --reload
+# Archived notes: docs/archive/DEPLOY.md
 #
-# First-time:
-#   brew install flyctl   # or: curl -L https://fly.io/install.sh | sh
-#   fly auth login
-#   fly launch --no-deploy --copy-config   # create app if needed; keep this file
+# First-time (if you choose to experiment with Fly):
+#   brew install flyctl && fly auth login
+#   fly launch --no-deploy --copy-config
 #   fly volumes create gtm_data --region sjc --size 1
 #   fly secrets set MODEL_API_KEY=...
 #   fly deploy
-#   fly certs add gtm.callmejensen.com
 
 app = "gtm-research-agent"
 primary_region = "sjc"

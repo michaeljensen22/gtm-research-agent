@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     # be offered. Empty means the tool stays off even when the flag is on.
     clay_enrich_routine_id: str = ""
     # Optional Clay "Find People at Company" routine for persona discovery.
+    # Required for POST /research/prospect (Clay-first prospecting).
     clay_find_people_routine_id: str = ""
     # Optional Clay "Enrich Person" routine (LinkedIn URL or email → profile).
     clay_enrich_person_routine_id: str = ""
@@ -126,6 +127,11 @@ class Settings(BaseSettings):
     # this. Clay does NOT enforce budgets in beta, so this local cap is the only
     # backstop against an unexpectedly expensive routine.
     clay_enrich_max_credits_per_run: int = 25
+
+    # Clay-first prospecting (separate from deep research) — light ICP skim + find people.
+    prospecting_prompt_file: str = "config/prospecting_prompt.yaml"
+    # Max people (with LinkedIn or email) to enrich via clay_enrich_person after find_people.
+    prospecting_max_people_enrich: int = 5
 
     # Notion export (optional) — publish a completed analysis markdown brief into a
     # Notion database via POST /research/analyze/{job_id}/notion. Disabled by default.
@@ -166,6 +172,10 @@ class Settings(BaseSettings):
             and bool(self.notion_api_token)
             and bool(self.notion_database_id)
         )
+
+    def is_clay_find_people_configured(self) -> bool:
+        """Whether Clay find-people is ready (required for prospecting)."""
+        return bool(self.clay_find_people_routine_id.strip())
 
 
 def get_settings() -> Settings:

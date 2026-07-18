@@ -8,7 +8,7 @@ Read this **after** you've run the workflow once. The goal is to connect what yo
 
 **Input:** company URL → **Output:** structured GTM research (positioning, ICP, pain points) backed by real website content, not guesses.
 
-The workflow has two async jobs:
+The deep-research workflow has two async jobs:
 
 ```
 POST /research/crawl/site          →  crawl job  →  pages in SQLite
@@ -16,6 +16,15 @@ POST /research/analyze/{crawl_id}  →  analysis job  →  report in SQLite
 ```
 
 Nothing in Sprint 4 re-fetches the website. Analysis reads what Sprint 3 already stored.
+
+**Clay-first prospecting** is a separate path (no site crawl): company URL/domain + required ICP → light fit skim + Clay find people:
+
+```
+POST /research/prospect            →  prospecting job  →  fit + people in SQLite
+GET  /research/prospect/{job_id}   →  poll status / report
+```
+
+Requires `CLAY_FIND_PEOPLE_ROUTINE_ID` and an existing ICP profile.
 
 ---
 
@@ -60,12 +69,13 @@ ENABLE_PRE_ENRICHMENT=true     # Clay company + job boards before the agentic lo
 # Optional paid enrichment (Sprint 10) — OFF by default. Clay CLI + `clay login`.
 ENABLE_CLAY_ENRICH=false       # offer the agent the paid clay_enrich tool (agentic only)
 CLAY_ENRICH_ROUTINE_ID=        # REQUIRED to enable; workspace-dependent, do not guess
-CLAY_FIND_PEOPLE_ROUTINE_ID=   # optional; enables clay_find_people
-CLAY_ENRICH_PERSON_ROUTINE_ID= # optional; enables clay_enrich_person
+CLAY_FIND_PEOPLE_ROUTINE_ID=   # required for POST /research/prospect; also enables clay_find_people
+CLAY_ENRICH_PERSON_ROUTINE_ID= # optional; enables clay_enrich_person / top-N prospect enrich
 CLAY_ENRICH_INPUT_KEY=Company Identifier
 CLAY_ENRICH_MAX_CREDITS_PER_RUN=25
+PROSPECTING_PROMPT_FILE=config/prospecting_prompt.yaml
+PROSPECTING_MAX_PEOPLE_ENRICH=5
 ```
-
 To use OpenAI instead: `LLM_PROVIDER=openai` and `OPENAI_API_KEY=sk-...`.
 
 > **Agentic vs single-shot:** by default the model drives its own research by calling

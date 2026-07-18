@@ -14,8 +14,10 @@ run **asynchronously**: start a run, then poll ``clay routines runs get`` until 
 item reaches a terminal status (or we hit the timeout / poll cap). Categorical exit
 codes (0 ok, 2 validation, 3 auth, 5 network, 6 not-found) map onto clean error results.
 
-``build_clay_provider`` returns the CLI provider only when enrichment is enabled and
-a routine id is configured.
+``build_clay_provider`` returns the CLI provider when company enrich is enabled+configured,
+or when a find-people / enrich-person routine id is set (so prospecting and people tools
+work without requiring company enrich). Agentic ``clay_enrich`` tool offering is still
+gated separately on the company-enrich flag + routine.
 """
 
 from __future__ import annotations
@@ -447,15 +449,38 @@ def _stringify_error(err: Any) -> str:
 
 
 def build_clay_provider(settings: Settings) -> ClayEnrichmentProvider | None:
-    """Return a Clay CLI provider only when enrichment is enabled AND configured.
+    """Return a Clay CLI provider when any Clay routine capability is configured.
 
-    Returning ``None`` lets the toolbox drop ``clay_enrich`` from its schema, so the
-    agent is never offered a paid capability the operator hasn't turned on. We require
-    BOTH the feature flag and a routine id because the routine to run is
-    workspace-dependent and must not be guessed — without one the tool cannot function.
+    Instantiates when **any** of:
+    - company enrich: ``enable_clay_enrich`` and ``clay_enrich_routine_id``
+    - find-people: ``clay_find_people_routine_id`` (required for prospecting)
+    - enrich-person: ``clay_enrich_person_routine_id``
+
+    Returning ``None`` means no Clay backend is available. Agentic tool schemas still
+    gate ``clay_enrich`` on company enrich being enabled+configured; find-people /
+    enrich-person tools use their own routine-id flags.
     """
-    if not settings.enable_clay_enrich:
+    company_ready = settings.enable_clay_enrich and bool(
+        settings.clay_enrich_routine_id.strip()
+    )
+    find_people_ready = bool(settings.clay_find_people_routine_id.strip())
+    enrich_person_ready = bool(settings.clay_enrich_person_routine_id.strip())
+    if not (company_ready or find_people_ready or enrich_person_ready):
         return None
-    if not settings.clay_enrich_routine_id.strip():
+    return ClayCliEnrichmentProvider(settings)
+
+
+def is_clay_company_enrich_ready(settings: Settings) -> bool:
+    """Whether the paid clay_enrich company tool should be offered to the agent."""
+    return settings.enable_clay_enrich and bool(settings.clay_enrich_routine_id.strip())
+
+
+def build_prospecting_clay_provider(settings: Settings) -> ClayEnrichmentProvider | None:
+    """Return a Clay CLI provider for prospecting when find-people is configured.
+
+    Prospecting requires ``clay_find_people`` even when company enrich is off, so this
+    does not gate on ``enable_clay_enrich`` / company routine id.
+    """
+    if not settings.is_clay_find_people_configured():
         return None
     return ClayCliEnrichmentProvider(settings)

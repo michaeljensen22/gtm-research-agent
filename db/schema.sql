@@ -55,3 +55,20 @@ CREATE TABLE IF NOT EXISTS analysis_jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_analysis_jobs_crawl_job_id ON analysis_jobs(crawl_job_id);
+
+CREATE TABLE IF NOT EXISTS prospecting_jobs (
+    id TEXT PRIMARY KEY,
+    seed_url TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    status TEXT NOT NULL,
+    report TEXT,
+    error_message TEXT,
+    model TEXT,
+    icp_profile_id TEXT NOT NULL,
+    people_count INTEGER,
+    created_at TEXT NOT NULL,
+    completed_at TEXT,
+    FOREIGN KEY (icp_profile_id) REFERENCES icp_profiles(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_prospecting_jobs_icp_profile_id ON prospecting_jobs(icp_profile_id);

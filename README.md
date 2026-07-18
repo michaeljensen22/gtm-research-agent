@@ -1,6 +1,8 @@
 # GTM Research Agent
 
-A FastAPI service that crawls company websites, builds a **prioritized site index**, and runs **agentic LLM analysis** for GTM research. Sprint 1 added single-page crawl; Sprint 2 added multi-page discovery; Sprint 3 added priority scoring, SQLite persistence, and async crawl jobs; Sprint 4 added structured company analysis from stored crawl data; Sprint 5 makes analysis **agentic** — the model drives its own research via tool calls (default provider: Meta Muse Spark); Sprint 8 hardens analysis reliability (transient-error retries, structured output, parse-repair, and stricter agentic report validation); Sprint 9 reshapes crawling into **one research tool among several**, adding free, keyless `web_search` (DuckDuckGo) and `fetch_url` tools so the agent can gather external evidence even when a crawl is thin; Sprint 10 adds an **optional, paid, off-by-default `clay_enrich` tool** (Clay CLI) for firmographics/tech/funding enrichment not published on the website.
+Proof-of-concept FastAPI service for **GTM account research**: crawl a company site, run **agentic LLM analysis** (and optional ICP qualification), or run a lighter **Clay-first prospecting** flow for people outreach. Designed to be run locally and explored via the API — not a hosted product.
+
+It crawls company websites into a **prioritized site index**, then analyzes with tool-using agents (default provider: Meta Muse Spark). Free tools include `web_search` (DuckDuckGo) and `fetch_url`; optional paid Clay enrichment/people routines and Notion export are off by default.
 
 ## What it does
 
@@ -118,6 +120,35 @@ Reports also carry a top-level **evidence** array (optional in generalized analy
 
 Profiles are stored in SQLite and managed via CRUD endpoints. Qualification works in both agentic (default) and single-shot modes; prompts are tunable in `config/agentic_qualification_prompt.yaml` and `config/qualification_prompt.yaml`. Omit `icp_profile_id` and you get the generalized report exactly as before.
 
+### Clay-first prospecting — `POST /research/prospect` (async job)
+
+**Deep research** (`/research/crawl/site` → `/research/analyze/...`) crawls the site and runs an agentic investigation. **Prospecting** is a separate, lighter flow: company URL/domain + required `icp_profile_id` → light ICP fit skim + Clay `find_people` (optional top-N `enrich_person`) → JSON/markdown/Notion.
+
+Pipeline:
+
+1. Normalize domain from the URL
+2. Optional light context (Clay company enrich if enabled, 1–2 web search hits, homepage fetch)
+3. Single LLM call for fit (`strong` / `moderate` / `weak` / `unknown`)
+4. **Required** Clay `find_people` for the domain (ranked toward ICP `target_personas`)
+5. Optional enrich of top `PROSPECTING_MAX_PEOPLE_ENRICH` people with LinkedIn/email
+
+**Required env:** `CLAY_FIND_PEOPLE_ROUTINE_ID` (and `clay login`). LLM key required. Company enrich / enrich-person routines are optional.
+
+```bash
+# Create an ICP first, then:
+curl -sS -X POST http://localhost:8000/research/prospect \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"acme.com","icp_profile_id":"YOUR_ICP_ID"}' \
+  | python3 -m json.tool
+
+# Poll
+curl -sS "http://localhost:8000/research/prospect/${JOB_ID}" | python3 -m json.tool
+
+# Markdown / Notion
+curl -sS "http://localhost:8000/research/prospect/${JOB_ID}/markdown"
+curl -sS -X POST "http://localhost:8000/research/prospect/${JOB_ID}/notion"
+```
+
 ## Requirements
 
 - Python 3.14+
@@ -148,36 +179,76 @@ On first startup the app creates `data/gtm_research.db` automatically. The schem
 
 **Learning guide:** After you run crawl → analyze once, read [docs/GTM_RESEARCH_WORKFLOW_GUIDE.md](docs/GTM_RESEARCH_WORKFLOW_GUIDE.md) for a step-by-step walkthrough, architecture diagrams, and interview framing.
 
-## Deploy (`gtm.callmejensen.com`)
+## Usage
 
-Production hosting notes (Dockerfile, Fly.io, DNS on Squarespace, SSL): see [docs/DEPLOY.md](docs/DEPLOY.md).
+### 1. Configure `.env`
 
-Quick local container check (Docker required):
+Minimum for analysis / prospecting:
+
+```bash
+cp .env.example .env
+# Set MODEL_API_KEY (Meta) or OPENAI_API_KEY
+```
+
+Optional capabilities (all off or unused until configured):
+
+| Capability | What to set |
+|---|---|
+| Web search / fetch | `ENABLE_WEB_SEARCH` / `ENABLE_FETCH_URL` (default on) |
+| Clay company enrich | `ENABLE_CLAY_ENRICH=true`, `CLAY_ENRICH_ROUTINE_ID`, `clay login` |
+| Clay prospecting | `CLAY_FIND_PEOPLE_ROUTINE_ID` (required for `/research/prospect`) |
+| Notion export | `ENABLE_NOTION_EXPORT=true`, `NOTION_API_TOKEN`, `NOTION_DATABASE_ID` |
+
+See `.env.example` for the full list.
+
+### 2. Start the server
+
+Use **two terminals**: one for the server, one for `curl`.
+
+```bash
+uv run uvicorn gtm_research_agent.main:app --reload
+```
+
+Wait for `Application startup complete.` Health check: `curl -sS http://localhost:8000/health`
+
+Interactive API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+### 3. Typical flows
+
+**Deep research** (crawl → analyze → optional Notion):
+
+```bash
+# Site crawl
+curl -sS -X POST http://localhost:8000/research/crawl/site \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com","max_pages":8}' | python3 -m json.tool
+# Poll GET /research/crawl/site/{job_id} until status=complete
+
+# Analyze (optional body: {"icp_profile_id":"..."})
+curl -sS -X POST "http://localhost:8000/research/analyze/{crawl_job_id}" \
+  -H 'Content-Type: application/json' -d '{}' | python3 -m json.tool
+# Poll GET /research/analyze/{job_id}
+# Markdown: GET /research/analyze/{job_id}/markdown
+# Notion:   POST /research/analyze/{job_id}/notion
+```
+
+**Clay-first prospecting** (people-focused; needs `CLAY_FIND_PEOPLE_ROUTINE_ID` + ICP profile):
+
+```bash
+curl -sS -X POST http://localhost:8000/research/prospect \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"acme.com","icp_profile_id":"YOUR_ICP_ID"}' | python3 -m json.tool
+# Poll GET /research/prospect/{job_id}
+```
+
+### 4. Optional: Docker locally
 
 ```bash
 docker compose up --build
 curl -sS http://localhost:8000/health
 ```
 
-## Run the server
-
-Use **two terminals**: one for the server, one for `curl`.
-
-**Terminal 1 — start the server:**
-
-```bash
-uv run uvicorn gtm_research_agent.main:app --reload
-```
-
-Wait for:
-
-```
-INFO:     Application startup complete.
-```
-
-**Terminal 2 — submit and poll crawls/analysis** (examples below).
-
-Interactive API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+`Dockerfile` / `fly.toml` are included for experimentation only; this POC is meant to be run locally. Archived hosting notes: [docs/archive/DEPLOY.md](docs/archive/DEPLOY.md).
 
 ## API endpoints
 
@@ -195,6 +266,14 @@ Interactive API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 | `GET` | `/research/analyze/{job_id}` | Poll analysis job status and report (includes `report_markdown` when complete) |
 | `GET` | `/research/analyze/{job_id}/markdown` | Human-readable markdown brief (`text/markdown`) |
 | `POST` | `/research/analyze/{job_id}/notion` | Publish completed brief to a Notion database (requires Notion config) |
+| `POST` | `/research/prospect` | Clay-first prospecting: URL + required `icp_profile_id` (async, returns 202). Needs `CLAY_FIND_PEOPLE_ROUTINE_ID` |
+| `GET` | `/research/prospect/{job_id}` | Poll prospecting job status and report |
+| `GET` | `/research/prospect/{job_id}/markdown` | Prospecting markdown brief (`text/markdown`) |
+| `POST` | `/research/prospect/{job_id}/notion` | Publish prospecting brief to Notion |
+| `POST` | `/research/prospect` | Clay-first prospecting; body `{"url": "...", "icp_profile_id": "..."}` (async, returns 202) |
+| `GET` | `/research/prospect/{job_id}` | Poll prospecting job status and report |
+| `GET` | `/research/prospect/{job_id}/markdown` | Prospecting markdown brief (`text/markdown`) |
+| `POST` | `/research/prospect/{job_id}/notion` | Publish prospecting brief to Notion |
 
 ## Example: single-page crawl
 
@@ -484,7 +563,7 @@ These behaviors are provider-agnostic (Meta Muse Spark / OpenAI) and default-on.
 | `409` | Analysis requested before crawl completes | `detail`, `job_id`, `status` |
 | `413` | Page exceeds size limit | `detail`, `url`, `size_bytes` (single-page crawl) |
 | `502` | Could not reach the site, LLM provider error, or Notion API error | `detail`, `url` (single-page crawl) |
-| `503` | LLM API key not configured, or Notion export not configured | `detail` |
+| `503` | LLM API key not configured, Clay find-people not configured, or Notion export not configured | `detail` |
 
 **Job failures** return `200` on poll with `"status": "failed"` and a `detail` message — the job existed but the work crashed.
 
@@ -637,7 +716,7 @@ tests/
 | `ENABLE_CLAY_ENRICH` | `false` | Offer the agent the paid `clay_enrich` tool; requires `CLAY_ENRICH_ROUTINE_ID` too; agentic mode only |
 | `CLAY_CLI_PATH` | `clay` | Path to (or name of) the `clay` binary |
 | `CLAY_ENRICH_ROUTINE_ID` | *(empty)* | Workspace routine used for company enrichment — REQUIRED to enable the tool; find via `clay routines list` |
-| `CLAY_FIND_PEOPLE_ROUTINE_ID` | *(empty)* | Optional Find People routine — enables `clay_find_people` when set |
+| `CLAY_FIND_PEOPLE_ROUTINE_ID` | *(empty)* | Find People routine — enables `clay_find_people` / **required for `/research/prospect`** |
 | `CLAY_ENRICH_PERSON_ROUTINE_ID` | *(empty)* | Optional Enrich Person routine — enables `clay_enrich_person` when set |
 | `CLAY_ENRICH_ENTITY_TYPE` | `company` | Default entity type for enrichment runs (`company` / `contact`) |
 | `CLAY_ENRICH_INPUT_KEY` | `Company Identifier` | Input-field name the routine expects for the company domain |
@@ -645,7 +724,9 @@ tests/
 | `CLAY_ENRICH_POLL_INTERVAL_SECONDS` | `2.0` | Delay between poll attempts while the async run completes |
 | `CLAY_ENRICH_MAX_POLLS` | `20` | Max poll attempts before giving up (`status: "timeout"`) |
 | `CLAY_ENRICH_MAX_CREDITS_PER_RUN` | `25` | Pre-flight cap: refuse a run whose `estimatedCreditCost` exceeds this |
-| `ENABLE_NOTION_EXPORT` | `false` | Enable `POST /research/analyze/{job_id}/notion` |
+| `PROSPECTING_PROMPT_FILE` | `config/prospecting_prompt.yaml` | Light-fit prompt for Clay-first prospecting |
+| `PROSPECTING_MAX_PEOPLE_ENRICH` | `5` | Max people enriched via `clay_enrich_person` after find_people |
+| `ENABLE_NOTION_EXPORT` | `false` | Enable Notion export for analyze and prospect jobs |
 | `NOTION_API_TOKEN` | *(empty)* | Notion internal integration secret (alias: `NOTION_TOKEN`) |
 | `NOTION_DATABASE_ID` | *(empty)* | Target database ID (share the DB with the integration) |
 | `NOTION_TITLE_PROPERTY` | `Name` | Title property name on the database |

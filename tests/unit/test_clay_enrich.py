@@ -264,8 +264,23 @@ def test_empty_domain_short_circuits_without_calling_cli(monkeypatch):
 # --- build_clay_provider factory gating ------------------------------------
 
 
-def test_build_clay_provider_none_when_disabled():
-    settings = Settings(enable_clay_enrich=False, clay_enrich_routine_id=_ROUTINE_ID)
+def test_build_clay_provider_none_when_nothing_configured():
+    settings = Settings(
+        enable_clay_enrich=False,
+        clay_enrich_routine_id="",
+        clay_find_people_routine_id="",
+        clay_enrich_person_routine_id="",
+    )
+    assert build_clay_provider(settings) is None
+
+
+def test_build_clay_provider_none_when_company_flag_off_even_with_routine():
+    settings = Settings(
+        enable_clay_enrich=False,
+        clay_enrich_routine_id=_ROUTINE_ID,
+        clay_find_people_routine_id="",
+        clay_enrich_person_routine_id="",
+    )
     assert build_clay_provider(settings) is None
 
 
@@ -280,6 +295,30 @@ def test_build_clay_provider_returns_cli_provider_when_enabled_and_configured():
         clay_enrich_routine_id=_ROUTINE_ID,
     )
     provider = build_clay_provider(settings)
+    assert isinstance(provider, ClayCliEnrichmentProvider)
+
+
+def test_build_clay_provider_returns_when_find_people_only():
+    settings = Settings(
+        enable_clay_enrich=False,
+        clay_enrich_routine_id="",
+        clay_find_people_routine_id="function:find_people",
+    )
+    provider = build_clay_provider(settings)
+    assert isinstance(provider, ClayCliEnrichmentProvider)
+
+
+def test_build_prospecting_clay_provider_requires_find_people():
+    from gtm_research_agent.services.analysis.clay_enrich import (
+        build_prospecting_clay_provider,
+    )
+
+    assert build_prospecting_clay_provider(
+        Settings(clay_find_people_routine_id="")
+    ) is None
+    provider = build_prospecting_clay_provider(
+        Settings(enable_clay_enrich=False, clay_find_people_routine_id="function:fp")
+    )
     assert isinstance(provider, ClayCliEnrichmentProvider)
 
 

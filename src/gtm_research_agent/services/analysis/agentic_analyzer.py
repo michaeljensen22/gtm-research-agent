@@ -43,6 +43,7 @@ def analyze_company_pages_agentic(
     page_fetcher: PageFetcher | None = None,
     clay_provider: ClayEnrichmentProvider | None = None,
     job_board_provider: JobBoardProvider | None = None,
+    clay_company_enrich_enabled: bool = False,
     clay_find_people_enabled: bool = False,
     clay_enrich_person_enabled: bool = False,
 ) -> AgenticAnalysisResult:
@@ -70,7 +71,7 @@ def analyze_company_pages_agentic(
     pre_enrich = gather_pre_enrichment(
         seed_url,
         settings=settings,
-        clay_provider=clay_provider,
+        clay_provider=clay_provider if clay_company_enrich_enabled else None,
         job_board_provider=job_board_provider,
     )
     pre_enrich_block = pre_enrich.as_prompt_block() if pre_enrich is not None else ""
@@ -83,6 +84,7 @@ def analyze_company_pages_agentic(
         clay_provider=clay_provider,
         job_board_provider=job_board_provider,
         job_board_max_jobs=settings.job_board_max_jobs,
+        clay_company_enrich_enabled=clay_company_enrich_enabled,
         clay_find_people_enabled=clay_find_people_enabled,
         clay_enrich_person_enabled=clay_enrich_person_enabled,
         clay_entity_type=settings.clay_enrich_entity_type,

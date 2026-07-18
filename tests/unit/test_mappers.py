@@ -292,6 +292,7 @@ def test_to_analysis_job_status_response_maps_complete_job():
     assert response.report_markdown is not None
     assert "# GTM research brief" in response.report_markdown
     assert "Summary" in response.report_markdown
+    assert "Pages read" not in response.report_markdown
 
 
 def test_to_analysis_job_status_response_maps_failed_job():
@@ -343,13 +344,43 @@ def test_to_analysis_job_status_response_includes_qualification_and_profile_id()
         completed_at=datetime(2026, 7, 16, 20, 5, tzinfo=UTC),
     )
 
-    response = to_analysis_job_status_response(job)
+    response = to_analysis_job_status_response(
+        job,
+        icp_name="Cognition (Devin) — AI software engineers",
+    )
 
     assert response.icp_profile_id == "icp-789"
     assert response.report is not None
     assert response.report.qualification is not None
     assert response.report.qualification.fit_rating == "strong"
     assert response.report.qualification.outreach_angles == ["Angle 1"]
+    assert response.report_markdown is not None
+    assert "**ICP:** Cognition (Devin) — AI software engineers" in response.report_markdown
+
+
+def test_to_analysis_job_status_response_omits_icp_line_without_name():
+    job = AnalysisJobRecord(
+        id="analysis-123",
+        crawl_job_id="crawl-456",
+        status=JOB_STATUS_COMPLETE,
+        report=AnalysisReport(
+            company_summary="Summary",
+            positioning="Positioning",
+            icp="ICP",
+            pain_points=["Pain A"],
+        ),
+        error_message=None,
+        model="gpt-4o-mini",
+        page_count=3,
+        icp_profile_id=None,
+        created_at=datetime(2026, 7, 16, 20, 0, tzinfo=UTC),
+        completed_at=datetime(2026, 7, 16, 20, 5, tzinfo=UTC),
+    )
+
+    response = to_analysis_job_status_response(job)
+
+    assert response.report_markdown is not None
+    assert "**ICP:**" not in response.report_markdown
 
 
 def test_to_icp_profile_response_maps_all_fields():

@@ -1,4 +1,6 @@
-# Deploy: `gtm.callmejensen.com`
+# Archived: deploy notes
+
+> **Archived.** This POC is meant to be run locally (see the README **Usage** section). The notes below are historical experimentation only.
 
 Small FastAPI + SQLite service. Prefer a **single always-on container** with a **persistent volume** — not Vercel/serverless (in-process `BackgroundTasks` + SQLite file need a durable process and disk).
 

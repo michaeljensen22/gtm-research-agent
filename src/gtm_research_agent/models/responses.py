@@ -133,6 +133,48 @@ class NotionExportResponse(BaseModel):
     truncated: bool = False
 
 
+class ProspectPersonResponse(BaseModel):
+    name: str
+    title: str = ""
+    linkedin_url: str = ""
+    email: str = ""
+    rationale: str = ""
+
+
+class ProspectingReportResponse(BaseModel):
+    fit_rating: str
+    fit_rationale: str
+    people: list[ProspectPersonResponse] = Field(default_factory=list)
+    evidence: list[EvidenceCitationResponse] = Field(default_factory=list)
+    company_summary: str = ""
+
+
+class ProspectingJobResponse(BaseModel):
+    """Returned immediately when a prospecting job is accepted (HTTP 202)."""
+
+    job_id: str
+    status: Literal["queued"] = "queued"
+    seed_url: str
+    domain: str
+    icp_profile_id: str
+
+
+class ProspectingJobStatusResponse(BaseModel):
+    """Returned when polling GET /research/prospect/{job_id}."""
+
+    job_id: str
+    status: str
+    seed_url: str
+    domain: str
+    icp_profile_id: str
+    report: ProspectingReportResponse | None = None
+    report_markdown: str | None = None
+    model: str | None = None
+    people_count: int | None = Field(default=None, ge=0)
+    completed_at: datetime | None = None
+    detail: str | None = None
+
+
 class ICPProfileResponse(BaseModel):
     id: str
     name: str

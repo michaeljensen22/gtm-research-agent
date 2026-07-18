@@ -31,3 +31,15 @@ class AnalyzeRequest(BaseModel):
         description="When set, condition the analysis on this stored ICP profile",
     )
 
+
+class ProspectRequest(BaseModel):
+    """Body for POST /research/prospect — Clay-first people prospecting."""
+
+    url: str = Field(
+        min_length=1,
+        description="Company URL or bare domain (scheme added if missing)",
+    )
+    icp_profile_id: str = Field(
+        min_length=1,
+        description="Required ICP profile used for light fit + persona ranking",
+    )

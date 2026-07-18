@@ -36,6 +36,9 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
         "LLM_RETRY_BACKOFF_SECONDS",
         "LLM_MAX_PARSE_RETRIES",
         "LLM_STRUCTURED_OUTPUT",
+        "PROSPECTING_PROMPT_FILE",
+        "PROSPECTING_MAX_PEOPLE_ENRICH",
+        "CLAY_FIND_PEOPLE_ROUTINE_ID",
         "ENABLE_NOTION_EXPORT",
         "NOTION_API_TOKEN",
         "NOTION_TOKEN",
@@ -43,6 +46,10 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
         "NOTION_TITLE_PROPERTY",
         "NOTION_URL_PROPERTY",
         "NOTION_TIMEOUT_SECONDS",
+        "PROSPECTING_PROMPT_FILE",
+        "PROSPECTING_MAX_PEOPLE_ENRICH",
+        "CLAY_FIND_PEOPLE_ROUTINE_ID",
+        "CLAY_ENRICH_PERSON_ROUTINE_ID",
         "LOG_LEVEL",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -71,6 +78,9 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.agentic_analysis_prompt_file == "config/agentic_analysis_prompt.yaml"
     assert settings.agentic_qualification_prompt_file == "config/agentic_qualification_prompt.yaml"
     assert settings.qualification_prompt_file == "config/qualification_prompt.yaml"
+    assert settings.prospecting_prompt_file == "config/prospecting_prompt.yaml"
+    assert settings.prospecting_max_people_enrich == 5
+    assert settings.is_clay_find_people_configured() is False
     assert settings.max_urls_per_path_prefix == 20
     assert settings.min_page_text_length == 200
     assert settings.llm_max_retries == 2
@@ -86,6 +96,21 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.notion_url_property == ""
     assert settings.notion_timeout_seconds == 30.0
     assert settings.is_notion_configured() is False
+    assert settings.prospecting_prompt_file == "config/prospecting_prompt.yaml"
+    assert settings.prospecting_max_people_enrich == 5
+    assert settings.is_clay_find_people_configured() is False
+
+
+def test_prospecting_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("PROSPECTING_PROMPT_FILE", "config/custom_prospect.yaml")
+    monkeypatch.setenv("PROSPECTING_MAX_PEOPLE_ENRICH", "3")
+    monkeypatch.setenv("CLAY_FIND_PEOPLE_ROUTINE_ID", "function:find")
+
+    settings = Settings()
+
+    assert settings.prospecting_prompt_file == "config/custom_prospect.yaml"
+    assert settings.prospecting_max_people_enrich == 3
+    assert settings.is_clay_find_people_configured() is True
 
 
 def test_agentic_settings_load_from_env_vars(monkeypatch):
@@ -137,6 +162,18 @@ def test_openai_llm_settings_load_from_env_vars(monkeypatch):
     assert settings.llm_model == "gpt-4.1"
     assert settings.llm_api_key_env_var() == "OPENAI_API_KEY"
     assert settings.is_llm_configured() is True
+
+
+def test_prospecting_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("PROSPECTING_PROMPT_FILE", "config/custom_prospecting.yaml")
+    monkeypatch.setenv("PROSPECTING_MAX_PEOPLE_ENRICH", "3")
+    monkeypatch.setenv("CLAY_FIND_PEOPLE_ROUTINE_ID", "function:find-people")
+
+    settings = Settings()
+
+    assert settings.prospecting_prompt_file == "config/custom_prospecting.yaml"
+    assert settings.prospecting_max_people_enrich == 3
+    assert settings.is_clay_find_people_configured() is True
 
 
 def test_reliability_settings_load_from_env_vars(monkeypatch):

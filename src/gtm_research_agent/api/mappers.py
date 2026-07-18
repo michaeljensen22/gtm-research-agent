@@ -4,9 +4,11 @@ from gtm_research_agent.db.repository import (
     AnalysisJobRecord,
     CrawlJobRecord,
     CrawledPageRecord,
+    ProspectingJobRecord,
 )
 from gtm_research_agent.models.analysis import AnalysisReport
 from gtm_research_agent.models.icp import ICPProfile
+from gtm_research_agent.models.prospecting import ProspectingReport
 from gtm_research_agent.models.responses import (
     AnalysisJobResponse,
     AnalysisJobStatusResponse,
@@ -14,6 +16,10 @@ from gtm_research_agent.models.responses import (
     CrawledPageResponse,
     EvidenceCitationResponse,
     ICPProfileResponse,
+    ProspectingJobResponse,
+    ProspectingJobStatusResponse,
+    ProspectingReportResponse,
+    ProspectPersonResponse,
     QualificationResponse,
     SiteCrawlJobResponse,
     SiteCrawlJobStatusResponse,
@@ -21,7 +27,10 @@ from gtm_research_agent.models.responses import (
     SiteCrawlStatsResponse,
     TargetPersonaResponse,
 )
-from gtm_research_agent.services.analysis.report_markdown import format_report_markdown
+from gtm_research_agent.services.analysis.report_markdown import (
+    format_prospecting_markdown,
+    format_report_markdown,
+)
 from gtm_research_agent.services.crawler.site_crawler import SiteCrawlResult
 
 
@@ -157,7 +166,11 @@ def to_analysis_job_response(
     )
 
 
-def to_analysis_job_status_response(job: AnalysisJobRecord) -> AnalysisJobStatusResponse:
+def to_analysis_job_status_response(
+    job: AnalysisJobRecord,
+    *,
+    icp_name: str | None = None,
+) -> AnalysisJobStatusResponse:
     response = AnalysisJobStatusResponse(
         job_id=job.id,
         status=job.status,
@@ -180,7 +193,7 @@ def to_analysis_job_status_response(job: AnalysisJobRecord) -> AnalysisJobStatus
                 "report_markdown": format_report_markdown(
                     job.report,
                     model=job.model,
-                    page_count=job.page_count,
+                    icp_name=icp_name,
                 ),
                 "model": job.model,
                 "page_count": job.page_count,
@@ -221,6 +234,83 @@ def _analysis_report_to_response(report: AnalysisReport) -> AnalysisReportRespon
         icp=report.icp,
         pain_points=report.pain_points,
         qualification=qualification,
+        evidence=[
+            EvidenceCitationResponse(url=item.url, snippet=item.snippet, claim=item.claim)
+            for item in report.evidence
+        ],
+    )
+
+
+def to_prospecting_job_response(
+    job_id: str,
+    *,
+    seed_url: str,
+    domain: str,
+    icp_profile_id: str,
+) -> ProspectingJobResponse:
+    return ProspectingJobResponse(
+        job_id=job_id,
+        seed_url=seed_url,
+        domain=domain,
+        icp_profile_id=icp_profile_id,
+    )
+
+
+def to_prospecting_job_status_response(
+    job: ProspectingJobRecord,
+    *,
+    icp_name: str | None = None,
+) -> ProspectingJobStatusResponse:
+    response = ProspectingJobStatusResponse(
+        job_id=job.id,
+        status=job.status,
+        seed_url=job.seed_url,
+        domain=job.domain,
+        icp_profile_id=job.icp_profile_id,
+    )
+
+    if job.status == JOB_STATUS_FAILED:
+        return response.model_copy(
+            update={
+                "detail": job.error_message or "Prospecting job failed",
+                "completed_at": job.completed_at,
+            }
+        )
+
+    if job.status == JOB_STATUS_COMPLETE and job.report is not None:
+        return response.model_copy(
+            update={
+                "report": _prospecting_report_to_response(job.report),
+                "report_markdown": format_prospecting_markdown(
+                    job.report,
+                    seed_url=job.seed_url,
+                    model=job.model,
+                    icp_name=icp_name,
+                ),
+                "model": job.model,
+                "people_count": job.people_count,
+                "completed_at": job.completed_at,
+            }
+        )
+
+    return response
+
+
+def _prospecting_report_to_response(report: ProspectingReport) -> ProspectingReportResponse:
+    return ProspectingReportResponse(
+        fit_rating=report.fit_rating,
+        fit_rationale=report.fit_rationale,
+        company_summary=report.company_summary,
+        people=[
+            ProspectPersonResponse(
+                name=person.name,
+                title=person.title,
+                linkedin_url=person.linkedin_url,
+                email=person.email,
+                rationale=person.rationale,
+            )
+            for person in report.people
+        ],
         evidence=[
             EvidenceCitationResponse(url=item.url, snippet=item.snippet, claim=item.claim)
             for item in report.evidence

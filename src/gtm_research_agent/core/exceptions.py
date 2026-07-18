@@ -39,6 +39,21 @@ class AnalysisJobNotFoundError(Exception):
         super().__init__(message)
 
 
+class ProspectingJobNotFoundError(Exception):
+    """Raised when a prospecting job ID does not exist in persistence."""
+
+    def __init__(self, message: str, job_id: str | None = None):
+        self.job_id = job_id
+        super().__init__(message)
+
+
+class ClayConfigurationError(Exception):
+    """Raised when Clay find-people (or related) settings are missing."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+
+
 class ICPProfileNotFoundError(Exception):
     """Raised when an ICP profile ID does not exist in persistence."""
 

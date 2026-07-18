@@ -12,6 +12,7 @@ from gtm_research_agent.models.analysis import (
     TargetPersona,
 )
 from gtm_research_agent.models.icp import ICPProfile
+from gtm_research_agent.models.prospecting import ProspectPerson, ProspectingReport
 
 def _resolve_schema_path() -> Path:
     """Locate db/schema.sql for editable/src layouts and container WORKDIR=/app."""
@@ -73,6 +74,21 @@ class AnalysisJobRecord:
     model: str | None
     page_count: int | None
     icp_profile_id: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class ProspectingJobRecord:
+    id: str
+    seed_url: str
+    domain: str
+    status: str
+    report: ProspectingReport | None
+    error_message: str | None
+    model: str | None
+    icp_profile_id: str
+    people_count: int | None
     created_at: datetime
     completed_at: datetime | None
 
@@ -188,6 +204,64 @@ def _deserialize_report(raw: str) -> AnalysisReport:
         icp=data["icp"],
         pain_points=list(data["pain_points"]),
         qualification=qualification,
+        evidence=_deserialize_evidence(data.get("evidence")),
+    )
+
+
+def _serialize_prospect_people(items: list[ProspectPerson]) -> list[dict[str, str]]:
+    return [
+        {
+            "name": item.name,
+            "title": item.title,
+            "linkedin_url": item.linkedin_url,
+            "email": item.email,
+            "rationale": item.rationale,
+        }
+        for item in items
+    ]
+
+
+def _deserialize_prospect_people(raw: object) -> list[ProspectPerson]:
+    if not isinstance(raw, list):
+        return []
+    people: list[ProspectPerson] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()
+        if not name:
+            continue
+        people.append(
+            ProspectPerson(
+                name=name,
+                title=str(item.get("title", "")).strip(),
+                linkedin_url=str(item.get("linkedin_url", "")).strip(),
+                email=str(item.get("email", "")).strip(),
+                rationale=str(item.get("rationale", "")).strip(),
+            )
+        )
+    return people
+
+
+def _serialize_prospecting_report(report: ProspectingReport) -> str:
+    return json.dumps(
+        {
+            "fit_rating": report.fit_rating,
+            "fit_rationale": report.fit_rationale,
+            "company_summary": report.company_summary,
+            "people": _serialize_prospect_people(report.people),
+            "evidence": _serialize_evidence(report.evidence),
+        }
+    )
+
+
+def _deserialize_prospecting_report(raw: str) -> ProspectingReport:
+    data = json.loads(raw)
+    return ProspectingReport(
+        fit_rating=str(data.get("fit_rating", "")).strip() or "unknown",
+        fit_rationale=str(data.get("fit_rationale", "")).strip(),
+        company_summary=str(data.get("company_summary", "")).strip(),
+        people=_deserialize_prospect_people(data.get("people")),
         evidence=_deserialize_evidence(data.get("evidence")),
     )
 
@@ -454,6 +528,113 @@ class AnalysisJobRepository:
             model=row["model"],
             page_count=row["page_count"],
             icp_profile_id=row["icp_profile_id"],
+            created_at=_parse_timestamp(row["created_at"]),
+            completed_at=_parse_timestamp(row["completed_at"]) if row["completed_at"] else None,
+        )
+
+
+class ProspectingJobRepository:
+    def __init__(self, connection: sqlite3.Connection):
+        self._connection = connection
+
+    @classmethod
+    def from_path(cls, database_path: str) -> "ProspectingJobRepository":
+        connection = sqlite3.connect(database_path)
+        connection.row_factory = sqlite3.Row
+        return cls(connection)
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def create_job(self, *, seed_url: str, domain: str, icp_profile_id: str) -> str:
+        job_id = str(uuid.uuid4())
+        created_at = _utc_now()
+
+        self._connection.execute(
+            """
+            INSERT INTO prospecting_jobs (
+                id, seed_url, domain, status, icp_profile_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                job_id,
+                seed_url,
+                domain,
+                JOB_STATUS_QUEUED,
+                icp_profile_id,
+                _format_timestamp(created_at),
+            ),
+        )
+        self._connection.commit()
+        return job_id
+
+    def get_job(self, job_id: str) -> ProspectingJobRecord | None:
+        row = self._connection.execute(
+            "SELECT * FROM prospecting_jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._row_to_job(row)
+
+    def update_job(
+        self,
+        job_id: str,
+        *,
+        status: str | None = None,
+        report: ProspectingReport | None = None,
+        error_message: str | None = None,
+        model: str | None = None,
+        people_count: int | None = None,
+        completed_at: datetime | None = None,
+    ) -> None:
+        updates: list[str] = []
+        values: list[object] = []
+
+        if status is not None:
+            updates.append("status = ?")
+            values.append(status)
+        if report is not None:
+            updates.append("report = ?")
+            values.append(_serialize_prospecting_report(report))
+        if error_message is not None:
+            updates.append("error_message = ?")
+            values.append(error_message)
+        if model is not None:
+            updates.append("model = ?")
+            values.append(model)
+        if people_count is not None:
+            updates.append("people_count = ?")
+            values.append(people_count)
+        if completed_at is not None:
+            updates.append("completed_at = ?")
+            values.append(_format_timestamp(completed_at))
+
+        if not updates:
+            return
+
+        values.append(job_id)
+        self._connection.execute(
+            f"UPDATE prospecting_jobs SET {', '.join(updates)} WHERE id = ?",
+            values,
+        )
+        self._connection.commit()
+
+    def _row_to_job(self, row: sqlite3.Row) -> ProspectingJobRecord:
+        report_raw = row["report"]
+        return ProspectingJobRecord(
+            id=row["id"],
+            seed_url=row["seed_url"],
+            domain=row["domain"],
+            status=row["status"],
+            report=_deserialize_prospecting_report(report_raw) if report_raw else None,
+            error_message=row["error_message"],
+            model=row["model"],
+            icp_profile_id=row["icp_profile_id"],
+            people_count=row["people_count"],
             created_at=_parse_timestamp(row["created_at"]),
             completed_at=_parse_timestamp(row["completed_at"]) if row["completed_at"] else None,
         )

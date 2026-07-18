@@ -149,9 +149,9 @@ def test_exporter_creates_page_and_appends_extra_chunks(monkeypatch):
     ) as client:
         exporter = NotionExporter(_notion_settings(), client=client)
         result = exporter.export_markdown(
-            title="GTM research — https://acme.example/",
+            title="Cognition (Devin) <> Linear",
             markdown=markdown,
-            account_url="https://acme.example/",
+            account_url="https://linear.app/",
         )
 
     assert result.page_id == "page-aaa-bbb"
@@ -161,10 +161,10 @@ def test_exporter_creates_page_and_appends_extra_chunks(monkeypatch):
 
     assert len(create_bodies) == 1
     assert create_bodies[0]["parent"] == {"database_id": "db-123"}
-    assert create_bodies[0]["properties"]["Name"]["title"][0]["text"]["content"].startswith(
-        "GTM research"
+    assert create_bodies[0]["properties"]["Name"]["title"][0]["text"]["content"] == (
+        "Cognition (Devin) <> Linear"
     )
-    assert create_bodies[0]["properties"]["Account"] == {"url": "https://acme.example/"}
+    assert create_bodies[0]["properties"]["Account"] == {"url": "https://linear.app/"}
     assert len(create_bodies[0]["children"]) == 2
     assert append_bodies  # remaining blocks appended
 

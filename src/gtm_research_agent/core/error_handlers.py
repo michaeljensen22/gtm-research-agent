@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 
 from gtm_research_agent.core.exceptions import (
     AnalysisJobNotFoundError,
+    ClayConfigurationError,
     CrawlJobNotReadyError,
     FetchError,
     ICPProfileNotFoundError,
@@ -12,6 +13,7 @@ from gtm_research_agent.core.exceptions import (
     NotionConfigurationError,
     NotionError,
     PageTooLargeError,
+    ProspectingJobNotFoundError,
     RobotsDisallowedError,
 )
 from gtm_research_agent.core.logging import get_logger
@@ -91,6 +93,24 @@ def register_exception_handlers(app: FastAPI) -> None:
             content=_error_content(exc, job_id=exc.job_id),
         )
 
+    @app.exception_handler(ProspectingJobNotFoundError)
+    async def prospecting_job_not_found_handler(
+        _request: Request,
+        exc: ProspectingJobNotFoundError,
+    ) -> JSONResponse:
+        logger.info(
+            "prospecting job not found",
+            extra={
+                "event": "prospecting_job_lookup_missing",
+                "job_id": exc.job_id,
+                "error": str(exc),
+            },
+        )
+        return JSONResponse(
+            status_code=404,
+            content=_error_content(exc, job_id=exc.job_id),
+        )
+
     @app.exception_handler(ICPProfileNotFoundError)
     async def icp_profile_not_found_handler(
         _request: Request,
@@ -135,6 +155,20 @@ def register_exception_handlers(app: FastAPI) -> None:
         logger.warning(
             "llm configuration error",
             extra={"event": "llm_configuration_error", "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=503,
+            content=_error_content(exc),
+        )
+
+    @app.exception_handler(ClayConfigurationError)
+    async def clay_configuration_error_handler(
+        _request: Request,
+        exc: ClayConfigurationError,
+    ) -> JSONResponse:
+        logger.warning(
+            "clay configuration error",
+            extra={"event": "clay_configuration_error", "error": str(exc)},
         )
         return JSONResponse(
             status_code=503,
