@@ -54,6 +54,7 @@ class JsonFormatter(logging.Formatter):
             "run_id",
             "pre_enrichment",
             "job_board_lookup",
+            "sec_edgar_lookup",
         ):
             value = getattr(record, key, None)
             if value is not None:

@@ -64,6 +64,7 @@ ENABLE_WEB_SEARCH=true         # offer the agent keyless DuckDuckGo web_search (
 ENABLE_FETCH_URL=true          # offer the agent on-demand fetch_url (agentic only)
 WEB_SEARCH_MAX_RESULTS=5       # default web_search result count (hard cap 10)
 ENABLE_JOB_BOARDS=true         # offer list_job_openings (Ashby/Greenhouse/Lever)
+ENABLE_SEC_EDGAR=true          # offer lookup_sec_filings (SEC EDGAR, public cos)
 ENABLE_PRE_ENRICHMENT=true     # Clay company + job boards before the agentic loop
 
 # Optional paid enrichment (Sprint 10) — OFF by default. Clay CLI + `clay login`.
@@ -80,7 +81,7 @@ To use OpenAI instead: `LLM_PROVIDER=openai` and `OPENAI_API_KEY=sk-...`.
 
 > **Agentic vs single-shot:** by default the model drives its own research by calling
 > tools (`list_pages`, `read_page`, `search_pages`, plus the external `web_search` /
-> `fetch_url` / `list_job_openings` tools) and then `submit_report`. Set `ANALYSIS_MODE=single_shot` for the
+> `fetch_url` / `list_job_openings` / `lookup_sec_filings` tools) and then `submit_report`. Set `ANALYSIS_MODE=single_shot` for the
 > older behavior (pre-select top-N pages, one call — crawled pages only).
 >
 > **Crawl is now one tool among several (Sprint 9):** for large or well-known targets the
@@ -95,6 +96,12 @@ To use OpenAI instead: `LLM_PROVIDER=openai` and `OPENAI_API_KEY=sk-...`.
 > enrich (if configured) and a job-board lookup run *before* the loop and are injected
 > into the kickoff message. ICP qualification requires `evidence` citations and may
 > include `target_personas` when people tools are available.
+>
+> **SEC EDGAR:** `lookup_sec_filings` resolves a ticker or company name against SEC's
+> public company index and returns recent 10-K / 10-Q / 8-K filings (plus an optional
+> primary-document excerpt). Public companies only — `not_found` for private/unknown.
+> Gated by `ENABLE_SEC_EDGAR` (default ON). SEC requires a descriptive User-Agent
+> that includes a contact email (`SEC_EDGAR_USER_AGENT`).
 >
 > **Optional paid enrichment (Sprint 10):** when firmographics/headcount/tech-stack/funding
 > aren't on the website at all, the agent can optionally enrich the company via **Clay**, a
@@ -388,13 +395,17 @@ The model runs its own research loop instead of being handed pre-chosen pages:
      Expected failures never raise into the loop. Timeout/poll/credit caps bound runtime.
    - `list_job_openings(domain)` — **(Sprint 11)** free Ashby/Greenhouse/Lever lookup for
      hiring signal. Gated by `ENABLE_JOB_BOARDS`.
+   - `lookup_sec_filings(query)` — free SEC EDGAR lookup for public companies (ticker or
+     name → recent 10-K / 10-Q / 8-K + optional excerpt). Returns `not_found` for
+     private/unknown. Gated by `ENABLE_SEC_EDGAR`.
    - `clay_find_people` / `clay_enrich_person` — **(Sprint 11)** optional paid people tools
      gated by `CLAY_FIND_PEOPLE_ROUTINE_ID` / `CLAY_ENRICH_PERSON_ROUTINE_ID`.
    A tool is only offered when its provider is present; the `ENABLE_WEB_SEARCH` /
-   `ENABLE_FETCH_URL` / `ENABLE_JOB_BOARDS` flags gate the free tools by building the
-   provider only when on, and `clay_enrich` is gated by `ENABLE_CLAY_ENRICH` AND a
-   configured `CLAY_ENRICH_ROUTINE_ID`. When `ENABLE_PRE_ENRICHMENT=true`, Clay company
-   enrich + job boards run before the loop and are injected into the kickoff message.
+   `ENABLE_FETCH_URL` / `ENABLE_JOB_BOARDS` / `ENABLE_SEC_EDGAR` flags gate the free
+   tools by building the provider only when on, and `clay_enrich` is gated by
+   `ENABLE_CLAY_ENRICH` AND a configured `CLAY_ENRICH_ROUTINE_ID`. When
+   `ENABLE_PRE_ENRICHMENT=true`, Clay company enrich + job boards run before the loop
+   and are injected into the kickoff message.
 2. The LLM client (`complete_agentic`) sends the conversation with those tool schemas.
 3. The model calls tools; the loop executes each call and appends the result.
 4. The model repeats — reading crawled pages, and (when the crawl is thin) searching the
@@ -411,7 +422,8 @@ in *GTM Research Agent*, and it's what Muse Spark's tool-use training is built f
 
 Because these external tools exist, the runner no longer hard-fails a thin crawl in agentic
 mode: if no crawled page survives `MIN_PAGE_TEXT_LENGTH` but `web_search`/`fetch_url`/
-`list_job_openings` are enabled, the agent still runs and researches the target externally.
+`list_job_openings`/`lookup_sec_filings` are enabled, the agent still runs and researches
+the target externally.
 
 **Single-shot mode** — `analyzer.py` + `page_selector.py`
 

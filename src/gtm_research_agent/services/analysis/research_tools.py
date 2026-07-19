@@ -21,6 +21,10 @@ from gtm_research_agent.services.analysis.job_boards import (
     JobBoardProvider,
     job_result_to_dict,
 )
+from gtm_research_agent.services.analysis.sec_edgar import (
+    SecEdgarProvider,
+    sec_result_to_dict,
+)
 from gtm_research_agent.services.analysis.url_fetcher import PageFetcher
 from gtm_research_agent.services.analysis.web_search import SearchProvider
 
@@ -31,6 +35,7 @@ WEB_SEARCH_TOOL = "web_search"
 FETCH_URL_TOOL = "fetch_url"
 CLAY_ENRICH_TOOL = "clay_enrich"
 LIST_JOB_OPENINGS_TOOL = "list_job_openings"
+LOOKUP_SEC_FILINGS_TOOL = "lookup_sec_filings"
 CLAY_FIND_PEOPLE_TOOL = "clay_find_people"
 CLAY_ENRICH_PERSON_TOOL = "clay_enrich_person"
 
@@ -139,9 +144,11 @@ class ResearchToolbox:
     injected) discovers URLs on the open web, ``fetch_url`` (when a ``page_fetcher``
     is injected) pulls a specific page on demand, ``list_job_openings`` (when a
     ``job_board_provider`` is injected) probes public Ashby/Greenhouse/Lever boards,
-    and Clay tools (when a ``clay_provider`` is injected) pull paid firmographic /
-    people enrichment. A tool is only offered when its provider (and any extra gate
-    flag) is present — which is how feature flags disable them.
+    ``lookup_sec_filings`` (when a ``sec_edgar_provider`` is injected) looks up SEC
+    EDGAR filings for public companies, and Clay tools (when a ``clay_provider`` is
+    injected) pull paid firmographic / people enrichment. A tool is only offered when
+    its provider (and any extra gate flag) is present — which is how feature flags
+    disable them.
 
     Owns all mutable state for one analysis run: which pages exist, how many were
     read, the call log, and the report the agent eventually submits.
@@ -154,6 +161,8 @@ class ResearchToolbox:
     clay_provider: ClayEnrichmentProvider | None = None
     job_board_provider: JobBoardProvider | None = None
     job_board_max_jobs: int = 25
+    sec_edgar_provider: SecEdgarProvider | None = None
+    sec_edgar_max_filings: int = 3
     clay_company_enrich_enabled: bool = True
     clay_find_people_enabled: bool = False
     clay_enrich_person_enabled: bool = False
@@ -318,6 +327,47 @@ class ResearchToolbox:
                                 },
                             },
                             "required": ["domain"],
+                        },
+                    },
+                }
+            )
+
+        if self.sec_edgar_provider is not None:
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": LOOKUP_SEC_FILINGS_TOOL,
+                        "description": (
+                            "Look up recent SEC EDGAR filings for a PUBLIC company. "
+                            "Prefer a stock ticker (e.g. AAPL, DIS) for deterministic "
+                            "matches; company name also works for interactive follow-ups. "
+                            "Free, keyless. Prefer 10-K / 10-Q / 8-K. Useful grounded "
+                            "business/risk signal for public accounts. Returns "
+                            "{status, query, cik, ticker, company_name, "
+                            "filings: [{form, filed_at, accession, url}], excerpt, error}. "
+                            "status is 'ok', 'not_found' (private/unknown — not an error), "
+                            "or 'error'. Skip when not_found."
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "query": {
+                                    "type": "string",
+                                    "description": (
+                                        "Stock ticker (preferred, e.g. 'AAPL', 'DIS') or "
+                                        "company name (e.g. 'Apple Inc.')."
+                                    ),
+                                },
+                                "max_filings": {
+                                    "type": "integer",
+                                    "description": (
+                                        "Optional. Max filings to return "
+                                        f"(default {self.sec_edgar_max_filings})."
+                                    ),
+                                },
+                            },
+                            "required": ["query"],
                         },
                     },
                 }
@@ -532,6 +582,11 @@ class ResearchToolbox:
                 arguments.get("max_jobs"),
                 arguments.get("engineering_only"),
             )
+        if name == LOOKUP_SEC_FILINGS_TOOL:
+            return self._lookup_sec_filings(
+                str(arguments.get("query", "")),
+                arguments.get("max_filings"),
+            )
         if name == CLAY_ENRICH_TOOL:
             return self._clay_enrich(
                 str(arguments.get("domain", "")),
@@ -744,6 +799,60 @@ class ResearchToolbox:
             )
 
         return json.dumps(job_result_to_dict(result), default=str)
+
+    def _lookup_sec_filings(self, query: str, max_filings: Any) -> str:
+        query = query.strip()
+        if self.sec_edgar_provider is None:
+            return json.dumps({"error": "lookup_sec_filings is not available"})
+        if not query:
+            return json.dumps(
+                {
+                    "status": "error",
+                    "query": query,
+                    "cik": None,
+                    "ticker": None,
+                    "company_name": None,
+                    "filings": [],
+                    "excerpt": None,
+                    "error": "lookup_sec_filings requires a non-empty query",
+                }
+            )
+
+        try:
+            limit = (
+                int(max_filings) if max_filings is not None else self.sec_edgar_max_filings
+            )
+        except (TypeError, ValueError):
+            limit = self.sec_edgar_max_filings
+        if limit <= 0:
+            limit = self.sec_edgar_max_filings
+
+        try:
+            result = self.sec_edgar_provider.lookup(query, max_filings=limit)
+        except Exception as exc:  # noqa: BLE001 - never let a filing lookup kill the loop
+            logger.warning(
+                "sec edgar lookup failed",
+                extra={
+                    "event": "sec_edgar_lookup",
+                    "query": query,
+                    "status": "error",
+                    "error": str(exc),
+                },
+            )
+            return json.dumps(
+                {
+                    "status": "error",
+                    "query": query,
+                    "cik": None,
+                    "ticker": None,
+                    "company_name": None,
+                    "filings": [],
+                    "excerpt": None,
+                    "error": f"lookup_sec_filings failed: {exc}",
+                }
+            )
+
+        return json.dumps(sec_result_to_dict(result), default=str)
 
     def _clay_enrich(self, domain: str, entity_type: Any, fields: Any) -> str:
         domain = domain.strip()

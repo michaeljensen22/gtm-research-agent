@@ -107,6 +107,13 @@ def test_company_name_from_seed_url_strips_www_and_title_cases():
     assert company_name_from_seed_url("") is None
 
 
+def test_company_name_from_seed_url_humanizes_mashed_corporate_label():
+    assert (
+        company_name_from_seed_url("https://www.thewaltdisneycompany.com/")
+        == "The Walt Disney Company"
+    )
+
+
 def test_prospect_display_name_prefers_summary_over_hostname():
     assert (
         prospect_display_name(
@@ -121,6 +128,46 @@ def test_prospect_display_name_prefers_summary_over_hostname():
             seed_url="https://www.linear.app/",
         )
         == "Linear"
+    )
+
+
+def test_prospect_display_name_extracts_name_before_exchange_parenthetical():
+    summary = (
+        "The Walt Disney Company (NYSE: DIS) is a diversified worldwide "
+        "entertainment conglomerate headquartered in Burbank, CA."
+    )
+    assert (
+        prospect_display_name(
+            company_summary=summary,
+            seed_url="https://www.thewaltdisneycompany.com/",
+        )
+        == "The Walt Disney Company"
+    )
+
+
+def test_prospect_display_name_uses_explicit_name_when_summary_unusable():
+    assert (
+        prospect_display_name(
+            company_name="The Walt Disney Company",
+            company_summary="not a usable summary without a capital lead",
+            seed_url="https://www.thewaltdisneycompany.com/",
+        )
+        == "The Walt Disney Company"
+    )
+
+
+def test_build_deliverable_title_disney_from_company_summary():
+    summary = (
+        "The Walt Disney Company (NYSE: DIS) is a diversified worldwide "
+        "entertainment conglomerate headquartered in Burbank, CA."
+    )
+    assert (
+        build_deliverable_title(
+            icp_name="Cursor — AI code editor",
+            company_summary=summary,
+            seed_url="https://thewaltdisneycompany.com/",
+        )
+        == "Cursor <> The Walt Disney Company"
     )
 
 

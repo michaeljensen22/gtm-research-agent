@@ -30,6 +30,12 @@ class AnalyzeRequest(BaseModel):
         default=None,
         description="When set, condition the analysis on this stored ICP profile",
     )
+    ticker: str | None = Field(
+        default=None,
+        description=(
+            "Optional SEC stock ticker (e.g. DIS) for deterministic EDGAR pre-enrichment"
+        ),
+    )
 
 
 class ProspectRequest(BaseModel):

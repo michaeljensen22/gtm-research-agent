@@ -1,0 +1,9 @@
+# Map registrable domains (and bare hostnames, www stripped) to SEC tickers.
+# Used for deterministic pre-enrichment EDGAR lookups — not fuzzy name guessing.
+disney.com: DIS
+thewaltdisneycompany.com: DIS
+apple.com: AAPL
+microsoft.com: MSFT
+amazon.com: AMZN
+google.com: GOOGL
+alphabet.com: GOOGL

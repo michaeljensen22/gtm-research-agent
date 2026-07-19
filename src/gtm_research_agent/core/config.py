@@ -27,6 +27,8 @@ class Settings(BaseSettings):
 
     # Crawl strategy (Sprint 3)
     crawl_priorities_file: str = "config/crawl_priorities.yaml"
+    # Domain → SEC ticker map for deterministic EDGAR pre-enrichment (see config/domain_tickers.yaml).
+    domain_tickers_file: str = "config/domain_tickers.yaml"
     database_path: str = "data/gtm_research.db"
 
     # Crawl & signal quality (Sprint 6)
@@ -88,6 +90,16 @@ class Settings(BaseSettings):
     # Free public job-board lookups (Ashby / Greenhouse / Lever JSON endpoints).
     enable_job_boards: bool = True
     job_board_max_jobs: int = 25
+    # Free SEC EDGAR filings for public companies (ticker / name → recent 10-K/10-Q/8-K).
+    enable_sec_edgar: bool = True
+    sec_edgar_max_filings: int = 3
+    sec_edgar_excerpt_chars: int = 5000
+    # SEC requires a descriptive User-Agent with a contact email on every request.
+    # Prefer ``AppName/version email@domain`` (SEC sample style); parenthetical UAs
+    # are often rejected with HTTP 403.
+    sec_edgar_user_agent: str = (
+        "GTM-Research-Agent/0.1.0 michael@callmejensen.com"
+    )
     # When true (and Clay company enrich is available), run a company enrich + job-board
     # lookup before the agentic loop and inject the results into the kickoff prompt.
     enable_pre_enrichment: bool = True

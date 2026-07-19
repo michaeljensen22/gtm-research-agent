@@ -18,10 +18,33 @@ from gtm_research_agent.models.analysis import (
 from gtm_research_agent.models.prospecting import ProspectPerson, ProspectingReport
 
 # Leading proper-noun phrase ending before a common company-summary verb or punctuation.
+# Allows an optional parenthetical (e.g. ``(NYSE: DIS)``) between name and verb.
 _SUMMARY_NAME_RE = re.compile(
     r"^([A-Z][\w&.\-]*(?:\s+[A-Z][\w&.\-]*){0,4})"
+    r"(?:\s+\([^)]+\))?"
     r"(?:\s+(?:is|are|builds|built|provides|helps|enables|offers|makes|"
     r"creates|delivers|automates|develops|sells)\b|[,\.])",
+)
+
+# Greedy tokenizer for mashed hostname labels (e.g. thewaltdisneycompany).
+_DOMAIN_LABEL_WORDS = (
+    "corporation",
+    "international",
+    "company",
+    "holdings",
+    "studios",
+    "disney",
+    "global",
+    "group",
+    "media",
+    "world",
+    "corp",
+    "inc",
+    "labs",
+    "the",
+    "and",
+    "of",
+    "walt",
 )
 
 
@@ -152,12 +175,14 @@ def _prospect_person_block(person: ProspectPerson) -> list[str]:
 def build_deliverable_title(
     *,
     icp_name: str | None = None,
+    company_name: str | None = None,
     company_summary: str | None = None,
     seed_url: str | None = None,
     fallback: str = "GTM research",
 ) -> str:
     """Build a Notion/export title: ``{ICP} <> {prospect}`` (or a clean fallback)."""
     prospect = prospect_display_name(
+        company_name=company_name,
         company_summary=company_summary,
         seed_url=seed_url,
     )
@@ -183,14 +208,41 @@ def _shorten_icp_name(icp_name: str | None) -> str:
 
 def prospect_display_name(
     *,
+    company_name: str | None = None,
     company_summary: str | None = None,
     seed_url: str | None = None,
 ) -> str | None:
-    """Best-effort human company name from summary text or seed hostname."""
+    """Best-effort human company name for export titles.
+
+    Priority: analysis summary lead-in → explicit name (SEC/Clay) → seed hostname.
+    """
     from_summary = _company_name_from_summary(company_summary)
     if from_summary:
         return from_summary
+
+    explicit = (company_name or "").strip()
+    if explicit:
+        return explicit
+
     return company_name_from_seed_url(seed_url)
+
+
+def company_name_from_clay_data(data: object) -> str | None:
+    """Extract a display company name from Clay enrichment payload fields."""
+    if not isinstance(data, dict):
+        return None
+    for key in (
+        "name",
+        "company_name",
+        "Company Name",
+        "company",
+        "organization",
+        "Organization",
+    ):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def company_name_from_seed_url(seed_url: str | None) -> str | None:
@@ -216,6 +268,10 @@ def company_name_from_seed_url(seed_url: str | None) -> str | None:
     if not label or label.isdigit():
         return None
 
+    tokenized = _humanize_mashed_domain_label(label)
+    if tokenized:
+        return tokenized
+
     return _title_case_label(label)
 
 
@@ -237,6 +293,30 @@ def _title_case_label(label: str) -> str:
     """Title-case a hostname label, preserving simple hyphenated brands."""
     parts = label.split("-")
     return "-".join(part[:1].upper() + part[1:] if part else part for part in parts)
+
+
+def _humanize_mashed_domain_label(label: str) -> str | None:
+    """Split concatenated hostname labels into a readable company name."""
+    lower = label.lower()
+    if len(lower) < 12 or "-" in lower:
+        return None
+
+    tokens: list[str] = []
+    pos = 0
+    while pos < len(lower):
+        matched: str | None = None
+        for word in _DOMAIN_LABEL_WORDS:
+            if lower[pos:].startswith(word):
+                matched = word
+                break
+        if matched is None:
+            return None
+        tokens.append(matched)
+        pos += len(matched)
+
+    if len(tokens) < 2:
+        return None
+    return " ".join(_title_case_label(token) for token in tokens)
 
 
 def _qualification_section(qualification: QualificationAssessment) -> list[str]:

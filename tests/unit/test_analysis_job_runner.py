@@ -152,6 +152,7 @@ def test_run_analysis_job_fails_when_all_pages_below_min_length(
             enable_web_search=False,
             enable_fetch_url=False,
             enable_job_boards=False,
+            enable_sec_edgar=False,
         ),
         analysis_repository=analysis_repo,
         crawl_repository=crawl_repo,

@@ -61,6 +61,7 @@ from gtm_research_agent.services.analysis.report_markdown import (
     format_prospecting_markdown,
     format_report_markdown,
 )
+from gtm_research_agent.services.analysis.sec_edgar import company_name_for_seed_domain
 from gtm_research_agent.services.crawler.extractor import extract_page_content
 from gtm_research_agent.services.crawler.fetcher import fetch_url
 from gtm_research_agent.services.crawler.link_extractor import normalize_url
@@ -263,6 +264,7 @@ def analyze_crawl_job(
         raise LLMConfigurationError(f"{settings.llm_api_key_env_var()} is not configured")
 
     icp_profile_id = request.icp_profile_id if request else None
+    ticker = request.ticker if request else None
     if icp_profile_id is not None and icp_repository.get(icp_profile_id) is None:
         raise ICPProfileNotFoundError(
             f"ICP profile not found: {icp_profile_id}",
@@ -275,6 +277,7 @@ def analyze_crawl_job(
         job_id,
         settings=settings,
         icp_profile_id=icp_profile_id,
+        ticker=ticker,
     )
 
     logger.info(
@@ -387,6 +390,7 @@ def export_analysis_job_to_notion(
     )
     title = build_deliverable_title(
         icp_name=icp_name,
+        company_name=company_name_for_seed_domain(seed_url, settings=settings),
         company_summary=job.report.company_summary,
         seed_url=seed_url,
         fallback=job_id,
@@ -571,6 +575,7 @@ def export_prospecting_job_to_notion(
     )
     title = build_deliverable_title(
         icp_name=icp_name,
+        company_name=company_name_for_seed_domain(job.seed_url, settings=settings),
         company_summary=job.report.company_summary,
         seed_url=job.seed_url,
         fallback=job_id,

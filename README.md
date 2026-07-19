@@ -50,15 +50,16 @@ After a site crawl completes, submit the **crawl job ID** to generate a structur
 | `web_search` | **(Sprint 9)** Search the open web via DuckDuckGo (keyless) to discover external URLs — news, careers, third-party write-ups. Returns `{title, url, snippet}` results |
 | `fetch_url` | **(Sprint 9)** Fetch one specific web URL on demand and return its extracted title + main text (reuses the crawler's HTTP fetch, extractor, and robots.txt checker) |
 | `list_job_openings` | **(Sprint 11)** Free public job-board lookup (Ashby / Greenhouse / Lever). Returns hiring signal for a domain-derived slug |
+| `lookup_sec_filings` | Free SEC EDGAR lookup for **public companies** (ticker or name → recent 10-K / 10-Q / 8-K + optional excerpt). Returns `not_found` for private/unknown |
 | `clay_enrich` | **(Sprint 10)** OPTIONAL, **paid**, off by default. Enrich a company via the [Clay](https://clay.com) CLI (firmographics, headcount, tech stack, funding, contacts) for signal not on the website. Returns `{domain, status, data, credits_used, error}`. Only offered when enabled **and** a routine id is configured (`clay login` session required) |
 | `clay_find_people` / `clay_enrich_person` | **(Sprint 11)** OPTIONAL paid Clay people tools (gated by `CLAY_FIND_PEOPLE_ROUTINE_ID` / `CLAY_ENRICH_PERSON_ROUTINE_ID`) for outreach personas |
 | `submit_report` | Finish by submitting the structured report (optional `evidence` citations; required evidence + optional `target_personas` when qualifying against an ICP) |
 
 The model plans which pages to read (or search/fetch) for each research question, then calls `submit_report` once. When the crawl is thin or empty, the agent is instructed to lean on `web_search` + `fetch_url` to fill evidence gaps before finishing — so agentic analysis can run even when a crawl surfaced few usable pages. A hard iteration cap (`AGENTIC_MAX_ITERATIONS`) bounds cost. This leverages Meta Muse Spark's agentic tool-use strengths.
 
-`web_search` and `fetch_url` are feature-flagged via `ENABLE_WEB_SEARCH` / `ENABLE_FETCH_URL` (both default ON). `list_job_openings` is gated by `ENABLE_JOB_BOARDS` (default ON). When disabled, the tool is simply not offered to the agent. They use **free/open, keyless** sources only — no paid data vendors. All are available in agentic mode only.
+`web_search` and `fetch_url` are feature-flagged via `ENABLE_WEB_SEARCH` / `ENABLE_FETCH_URL` (both default ON). `list_job_openings` is gated by `ENABLE_JOB_BOARDS` (default ON). `lookup_sec_filings` is gated by `ENABLE_SEC_EDGAR` (default ON). When disabled, the tool is simply not offered to the agent. They use **free/open, keyless** sources only — no paid data vendors. All are available in agentic mode only.
 
-When `ENABLE_PRE_ENRICHMENT=true` (default), the runner gathers Clay company enrichment (if configured) and a job-board lookup **before** the agentic loop and injects a "Pre-gathered context" block into the kickoff user message so the agent starts with firmographics/hiring signal.
+When `ENABLE_PRE_ENRICHMENT=true` (default), the runner gathers Clay company enrichment (if configured) and a job-board lookup **before** the agentic loop and injects a "Pre-gathered context" block into the kickoff user message so the agent starts with firmographics/hiring signal. When `ENABLE_SEC_EDGAR=true` (default), analysis also **pre-fetches** the latest 10-K/10-Q for public companies into that kickoff block (independent of Clay/jobs pre-enrichment); tickers are resolved deterministically from an optional `"ticker"` field on the analyze request, `config/domain_tickers.yaml`, Clay enrichment (when present), or an exact domain-label match (e.g. `aapl.com` → AAPL) — not fuzzy company-name guessing. `lookup_sec_filings` remains available for follow-ups (prefer tickers).
 
 #### Optional paid enrichment — `clay_enrich` (Sprint 10, off by default)
 
@@ -150,6 +151,7 @@ MODEL_API_KEY=your-key-from-dev.meta.ai
 |---|---|
 | Clay prospecting (`/research/prospect`) | `CLAY_FIND_PEOPLE_ROUTINE_ID` + `clay login` |
 | Clay company enrich (agent tool) | `ENABLE_CLAY_ENRICH=true` + `CLAY_ENRICH_ROUTINE_ID` |
+| SEC EDGAR filings (public cos) | `ENABLE_SEC_EDGAR=true` (default ON; customize `SEC_EDGAR_USER_AGENT`) |
 | Notion export | `ENABLE_NOTION_EXPORT=true` + `NOTION_API_TOKEN` + `NOTION_DATABASE_ID` |
 
 Full list: `.env.example`. On first start the app creates `data/gtm_research.db`.
@@ -208,10 +210,11 @@ CRAWL_ID=$(echo "$CRAWL" | python3 -c "import sys,json; print(json.load(sys.stdi
 # Poll until status is complete or failed
 curl -sS "http://localhost:8000/research/crawl/site/$CRAWL_ID" | python3 -m json.tool
 
-# Analyze against your ICP (omit icp_profile_id for a generalized report)
+# Analyze against your ICP (omit icp_profile_id for a generalized report).
+# Optional: pass a SEC ticker for deterministic EDGAR pre-enrichment, e.g. {"ticker":"DIS"}.
 AN=$(curl -sS -X POST "http://localhost:8000/research/analyze/$CRAWL_ID" \
   -H 'Content-Type: application/json' \
-  -d "{\"icp_profile_id\":\"$ICP_ID\"}")
+  -d "{\"icp_profile_id\":\"$ICP_ID\",\"ticker\":\"DIS\"}")
 echo "$AN" | python3 -m json.tool
 AN_ID=$(echo "$AN" | python3 -c "import sys,json; print(json.load(sys.stdin)['job_id'])")
 
@@ -262,7 +265,7 @@ curl -sS http://localhost:8000/health
 | `GET` | `/research/icp-profiles` | List ICP profiles |
 | `GET` | `/research/icp-profiles/{profile_id}` | Get one ICP profile |
 | `DELETE` | `/research/icp-profiles/{profile_id}` | Delete an ICP profile (returns 204) |
-| `POST` | `/research/analyze/{crawl_job_id}` | Start LLM analysis; optional body `{"icp_profile_id":"..."}` (202) |
+| `POST` | `/research/analyze/{crawl_job_id}` | Start LLM analysis; optional body `{"icp_profile_id":"...","ticker":"DIS"}` (202) |
 | `GET` | `/research/analyze/{job_id}` | Poll analysis status / report (`report_markdown` when complete) |
 | `GET` | `/research/analyze/{job_id}/markdown` | Markdown brief |
 | `POST` | `/research/analyze/{job_id}/notion` | Export brief to Notion |
@@ -481,9 +484,11 @@ src/gtm_research_agent/
     ├── analysis/
     │   ├── page_selector.py      # Top-N pages by priority score (single-shot)
     │   ├── analyzer.py           # Single-shot prompt + LLM call + JSON parse
-    │   ├── research_tools.py     # Agent toolbox: crawl tools + web_search/fetch_url/clay_enrich + submit_report
+    │   ├── research_tools.py     # Agent toolbox: crawl + web_search/fetch_url/job boards/SEC/Clay + submit_report
     │   ├── web_search.py         # SearchProvider abstraction + keyless DuckDuckGo impl
     │   ├── url_fetcher.py        # PageFetcher abstraction; reuses crawler fetch/extract/robots
+    │   ├── job_boards.py         # Public Ashby/Greenhouse/Lever job-board lookups
+    │   ├── sec_edgar.py          # SEC EDGAR filings for public companies
     │   ├── clay_enrich.py        # ClayEnrichmentProvider + Clay CLI impl (optional, paid)
     │   ├── report_markdown.py    # Analysis report → human-readable markdown brief
     │   ├── icp_context.py        # Renders an ICP profile into a prompt block
@@ -541,6 +546,10 @@ tests/
 | `WEB_SEARCH_MAX_RESULTS` | `5` | Default number of `web_search` results (agent may request fewer; hard cap 10) |
 | `ENABLE_JOB_BOARDS` | `true` | Offer `list_job_openings` (Ashby/Greenhouse/Lever); also feeds pre-enrichment; agentic mode only |
 | `JOB_BOARD_MAX_JOBS` | `25` | Max openings returned by job-board lookups |
+| `ENABLE_SEC_EDGAR` | `true` | Pre-fetch latest 10-K/10-Q into kickoff for public companies; also offer `lookup_sec_filings` for follow-ups; agentic mode only |
+| `SEC_EDGAR_MAX_FILINGS` | `3` | Max filings returned by EDGAR lookups |
+| `SEC_EDGAR_EXCERPT_CHARS` | `5000` | Max characters of primary-document excerpt |
+| `SEC_EDGAR_USER_AGENT` | `GTM-Research-Agent/0.1.0 michael@callmejensen.com` | Required by SEC (`AppName email`); parenthetical UAs often get 403 |
 | `ENABLE_PRE_ENRICHMENT` | `true` | Gather Clay company + job boards before the agentic loop and inject into kickoff |
 | `ENABLE_CLAY_ENRICH` | `false` | Offer the agent the paid `clay_enrich` tool; requires `CLAY_ENRICH_ROUTINE_ID` too; agentic mode only |
 | `CLAY_CLI_PATH` | `clay` | Path to (or name of) the `clay` binary |
@@ -576,8 +585,8 @@ Analyze:  POST /analyze/{crawl_job_id} (icp_profile_id?)  →  analysis_job_runn
 
 - **Routes** validate input, create jobs, schedule background work, map results to responses
 - **Job runners** orchestrate lifecycle in SQLite (`queued` → `running` → `complete`/`failed`)
-- **Research toolbox** exposes `list_pages` / `read_page` / `search_pages` over stored crawl pages, plus optional `web_search` / `fetch_url` / `list_job_openings` / Clay tools and `submit_report`; owns run state. With an ICP profile, `submit_report` additionally requires qualification fields and non-empty `evidence` citations.
-- **Search provider** (`web_search.py`) is a swappable `SearchProvider` abstraction with a keyless `DuckDuckGoSearchProvider` implementation; **page fetcher** (`url_fetcher.py`) is a `PageFetcher` abstraction whose `CrawlerPageFetcher` reuses the crawler's HTTP fetch + extractor + robots checker; **Clay enrichment** (`clay_enrich.py`) is a `ClayEnrichmentProvider` abstraction with `ClayCliEnrichmentProvider` (CLI subprocess + `clay login`). It is injected into the toolbox so tests use fakes and the feature flag gates availability.
+- **Research toolbox** exposes `list_pages` / `read_page` / `search_pages` over stored crawl pages, plus optional `web_search` / `fetch_url` / `list_job_openings` / `lookup_sec_filings` / Clay tools and `submit_report`; owns run state. With an ICP profile, `submit_report` additionally requires qualification fields and non-empty `evidence` citations.
+- **Search provider** (`web_search.py`) is a swappable `SearchProvider` abstraction with a keyless `DuckDuckGoSearchProvider` implementation; **page fetcher** (`url_fetcher.py`) is a `PageFetcher` abstraction whose `CrawlerPageFetcher` reuses the crawler's HTTP fetch + extractor + robots checker; **job boards** (`job_boards.py`) and **SEC EDGAR** (`sec_edgar.py`) are free/keyless providers for hiring and public-company filings; **Clay enrichment** (`clay_enrich.py`) is a `ClayEnrichmentProvider` abstraction with `ClayCliEnrichmentProvider` (CLI subprocess + `clay login`). Providers are injected into the toolbox so tests use fakes and feature flags gate availability.
 - **Agentic analyzer** hands the toolbox to the model and drives a bounded tool-call loop
 - **LLM client** is provider-agnostic (Meta / OpenAI) and contains the generic tool loop
 - **Repository** isolates SQL from HTTP and business logic
@@ -589,14 +598,8 @@ Analyze:  POST /analyze/{crawl_job_id} (icp_profile_id?)  →  analysis_job_runn
 
 ## What's next
 
-**More free/open research tools (next milestone):** the toolbox is now shaped so more keyless sources plug in alongside `web_search` / `fetch_url`:
-- **Wikipedia / Wikidata firmographics** — canonical HQ, size, industry, founding, subsidiaries for well-known targets, via the free MediaWiki/Wikidata APIs.
-- **SEC EDGAR filings** — 10-K/10-Q business & risk sections for public companies (free full-text search + filings API), the highest-signal grounded source for enterprise qualification.
-- **Job-board signals (Greenhouse / Lever)** — open roles reveal tech stack, team growth, and initiatives; both expose free public JSON board endpoints.
+**Shipped free/open research tools:** the toolbox already includes keyless `web_search` / `fetch_url`, public job-board lookups (`list_job_openings`), and SEC EDGAR filings (`lookup_sec_filings`) for public companies. Pre-enrichment (Clay company + job boards before the agentic loop) is also available via `ENABLE_PRE_ENRICHMENT`.
 
-Each is a new `SearchProvider`/fetcher-style tool behind a feature flag; none requires a paid vendor or API key. The HTTP crawl-first endpoint flow is intentionally unchanged this milestone.
+**Clay enrichment follow-ups:** Sprint 10 ships the CLI-backed provider behind `ClayEnrichmentProvider`. People tools (`clay_find_people` / `clay_enrich_person`) and Clay-first prospecting are available when routine ids are configured.
 
-**Clay enrichment follow-ups:** Sprint 10 ships the CLI-backed provider behind `ClayEnrichmentProvider`. One extension remains intentionally deferred:
-- **Pre-analysis enrichment step** — an optional flag to enrich the target once *before* the agentic loop starts (seeding the report), rather than only as an inline tool the agent may call. This milestone deliberately ships the inline tool only.
-
-Intentionally deferred: ICP profile updates (`PUT`), biasing the crawl itself by ICP, transcript analysis, outbound messaging generation, Postgres, distributed task queues, persisting the agent's tool-call trace, and a parse-repair loop for the agentic path (agentic already self-corrects via `submit_report` validation).
+Intentionally deferred: ICP profile updates (`PUT`), biasing the crawl itself by ICP, transcript analysis, outbound messaging generation, Postgres, distributed/durable task queues, persisting the agent's tool-call trace, and a parse-repair loop for the agentic path (agentic already self-corrects via `submit_report` validation).

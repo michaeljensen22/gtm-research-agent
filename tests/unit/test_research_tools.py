@@ -686,6 +686,64 @@ def test_list_job_openings_absent_without_provider():
     assert LIST_JOB_OPENINGS_TOOL not in _tool_names(_toolbox())
 
 
+class _FakeSecEdgarProvider:
+    def __init__(self, result=None, error=None):
+        self._result = result
+        self._error = error
+        self.calls = []
+
+    def lookup(self, query, *, max_filings=3, forms=None):
+        self.calls.append((query, max_filings, forms))
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+def test_lookup_sec_filings_schema_and_dispatch():
+    from gtm_research_agent.services.analysis.research_tools import LOOKUP_SEC_FILINGS_TOOL
+    from gtm_research_agent.services.analysis.sec_edgar import SecEdgarResult, SecFiling
+
+    provider = _FakeSecEdgarProvider(
+        result=SecEdgarResult(
+            status="ok",
+            query="AAPL",
+            cik="0000320193",
+            ticker="AAPL",
+            company_name="Apple Inc.",
+            filings=[
+                SecFiling(
+                    form="10-K",
+                    filed_at="2024-11-01",
+                    accession="0000320193-24-000004",
+                    url="https://www.sec.gov/x",
+                )
+            ],
+            excerpt="Business...",
+        )
+    )
+    toolbox = ResearchToolbox(
+        pages=_toolbox().pages,
+        sec_edgar_provider=provider,
+        sec_edgar_max_filings=3,
+    )
+
+    assert LOOKUP_SEC_FILINGS_TOOL in _tool_names(toolbox)
+    result = json.loads(
+        toolbox.execute(LOOKUP_SEC_FILINGS_TOOL, {"query": "AAPL", "max_filings": 2})
+    )
+
+    assert provider.calls == [("AAPL", 2, None)]
+    assert result["status"] == "ok"
+    assert result["ticker"] == "AAPL"
+    assert result["filings"][0]["form"] == "10-K"
+
+
+def test_lookup_sec_filings_absent_without_provider():
+    from gtm_research_agent.services.analysis.research_tools import LOOKUP_SEC_FILINGS_TOOL
+
+    assert LOOKUP_SEC_FILINGS_TOOL not in _tool_names(_toolbox())
+
+
 def test_clay_find_people_gated_by_flag():
     provider = _FakeClayProvider(
         result=ClayEnrichmentResult(status="ok", data={"people": [{"name": "Ada"}]})

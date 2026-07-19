@@ -26,6 +26,7 @@ from gtm_research_agent.services.analysis.clay_enrich import (
 )
 from gtm_research_agent.services.analysis.job_boards import build_job_board_provider
 from gtm_research_agent.services.analysis.page_selector import select_pages_for_analysis
+from gtm_research_agent.services.analysis.sec_edgar import build_sec_edgar_provider
 from gtm_research_agent.services.analysis.url_fetcher import build_page_fetcher
 from gtm_research_agent.services.analysis.web_search import build_search_provider
 
@@ -44,6 +45,7 @@ def run_analysis_job(
     *,
     settings: Settings | None = None,
     icp_profile_id: str | None = None,
+    ticker: str | None = None,
     analysis_repository: AnalysisJobRepository | None = None,
     crawl_repository: CrawlJobRepository | None = None,
     icp_repository: ICPProfileRepository | None = None,
@@ -62,6 +64,7 @@ def run_analysis_job(
             job_id,
             settings=settings,
             icp_profile_id=icp_profile_id,
+            ticker=ticker,
             analysis_repository=analysis_repository,
             crawl_repository=crawl_repository,
             icp_repository=icp_repository,
@@ -80,6 +83,7 @@ def _execute_analysis_job(
     *,
     settings: Settings,
     icp_profile_id: str | None,
+    ticker: str | None,
     analysis_repository: AnalysisJobRepository,
     crawl_repository: CrawlJobRepository,
     icp_repository: ICPProfileRepository,
@@ -163,6 +167,7 @@ def _execute_analysis_job(
             seed_url=crawl_job.seed_url,
             settings=settings,
             icp_profile=icp_profile,
+            ticker=ticker,
         )
     except LLMConfigurationError as exc:
         _mark_job_failed(analysis_repository, job_id, error_message=str(exc))
@@ -203,6 +208,7 @@ def _run_analysis(
     seed_url: str,
     settings: Settings,
     icp_profile: ICPProfile | None = None,
+    ticker: str | None = None,
 ) -> _AnalysisOutcome:
     """Dispatch to the agentic loop or the single-shot analyzer based on config."""
     if settings.analysis_mode == ANALYSIS_MODE_SINGLE_SHOT:
@@ -234,9 +240,11 @@ def _run_analysis(
         page_fetcher=build_page_fetcher(settings),
         clay_provider=build_clay_provider(settings),
         job_board_provider=build_job_board_provider(settings),
+        sec_edgar_provider=build_sec_edgar_provider(settings),
         clay_company_enrich_enabled=is_clay_company_enrich_ready(settings),
         clay_find_people_enabled=bool(settings.clay_find_people_routine_id.strip()),
         clay_enrich_person_enabled=bool(settings.clay_enrich_person_routine_id.strip()),
+        ticker=ticker,
     )
     logger.info(
         "agentic analysis finished",
@@ -258,14 +266,15 @@ def _run_analysis(
 def _external_tools_available(settings: Settings) -> bool:
     """Whether the agentic loop has a non-crawl way to gather evidence.
 
-    Only the agentic mode can use web_search/fetch_url/job boards; single-shot
-    analysis still depends entirely on the crawled pages. Job boards alone are
-    enough to proceed on a thin crawl (hiring signal without crawl text).
+    Only the agentic mode can use web_search/fetch_url/job boards/SEC EDGAR; single-shot
+    analysis still depends entirely on the crawled pages. Job boards or EDGAR alone are
+    enough to proceed on a thin crawl (hiring or filing signal without crawl text).
     """
     return settings.analysis_mode == ANALYSIS_MODE_AGENTIC and (
         settings.enable_web_search
         or settings.enable_fetch_url
         or settings.enable_job_boards
+        or settings.enable_sec_edgar
     )
 
 

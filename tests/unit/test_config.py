@@ -50,6 +50,10 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
         "PROSPECTING_MAX_PEOPLE_ENRICH",
         "CLAY_FIND_PEOPLE_ROUTINE_ID",
         "CLAY_ENRICH_PERSON_ROUTINE_ID",
+        "ENABLE_SEC_EDGAR",
+        "SEC_EDGAR_MAX_FILINGS",
+        "SEC_EDGAR_EXCERPT_CHARS",
+        "SEC_EDGAR_USER_AGENT",
         "LOG_LEVEL",
     ):
         monkeypatch.delenv(key, raising=False)
@@ -64,6 +68,7 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.max_depth_default == 2
     assert settings.respect_robots_txt is True
     assert settings.crawl_priorities_file == "config/crawl_priorities.yaml"
+    assert settings.domain_tickers_file == "config/domain_tickers.yaml"
     assert settings.database_path == "data/gtm_research.db"
     assert settings.llm_provider == "meta"
     assert settings.meta_model_api_key == ""
@@ -99,6 +104,35 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.prospecting_prompt_file == "config/prospecting_prompt.yaml"
     assert settings.prospecting_max_people_enrich == 5
     assert settings.is_clay_find_people_configured() is False
+    assert settings.enable_sec_edgar is True
+    assert settings.sec_edgar_max_filings == 3
+    assert settings.sec_edgar_excerpt_chars == 5000
+    assert "GTM-Research-Agent" in settings.sec_edgar_user_agent
+    assert "@" in settings.sec_edgar_user_agent  # SEC rejects UAs without a contact email
+    # SEC's edge 403s User-Agents that embed github.com / users.noreply.github.com.
+    assert "github.com" not in settings.sec_edgar_user_agent.lower()
+
+
+def test_sec_edgar_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("ENABLE_SEC_EDGAR", "false")
+    monkeypatch.setenv("SEC_EDGAR_MAX_FILINGS", "5")
+    monkeypatch.setenv("SEC_EDGAR_EXCERPT_CHARS", "3000")
+    monkeypatch.setenv("SEC_EDGAR_USER_AGENT", "CustomAgent/1.0 (test@example.com)")
+
+    settings = Settings()
+
+    assert settings.enable_sec_edgar is False
+    assert settings.sec_edgar_max_filings == 5
+    assert settings.sec_edgar_excerpt_chars == 3000
+    assert settings.sec_edgar_user_agent == "CustomAgent/1.0 (test@example.com)"
+
+
+def test_domain_tickers_settings_load_from_env_vars(monkeypatch):
+    monkeypatch.setenv("DOMAIN_TICKERS_FILE", "config/custom_domain_tickers.yaml")
+
+    settings = Settings()
+
+    assert settings.domain_tickers_file == "config/custom_domain_tickers.yaml"
 
 
 def test_prospecting_settings_load_from_env_vars(monkeypatch):

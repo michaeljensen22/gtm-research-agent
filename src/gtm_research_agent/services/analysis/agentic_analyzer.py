@@ -17,6 +17,7 @@ from gtm_research_agent.services.analysis.icp_context import format_icp_block
 from gtm_research_agent.services.analysis.job_boards import JobBoardProvider
 from gtm_research_agent.services.analysis.pre_enrichment import gather_pre_enrichment
 from gtm_research_agent.services.analysis.research_tools import ResearchToolbox
+from gtm_research_agent.services.analysis.sec_edgar import SecEdgarProvider
 from gtm_research_agent.services.analysis.url_fetcher import PageFetcher
 from gtm_research_agent.services.analysis.web_search import SearchProvider
 from gtm_research_agent.services.llm.client import AgenticResult, complete_agentic
@@ -43,9 +44,11 @@ def analyze_company_pages_agentic(
     page_fetcher: PageFetcher | None = None,
     clay_provider: ClayEnrichmentProvider | None = None,
     job_board_provider: JobBoardProvider | None = None,
+    sec_edgar_provider: SecEdgarProvider | None = None,
     clay_company_enrich_enabled: bool = False,
     clay_find_people_enabled: bool = False,
     clay_enrich_person_enabled: bool = False,
+    ticker: str | None = None,
 ) -> AgenticAnalysisResult:
     """Let the LLM drive its own research over crawled pages via tool calls.
 
@@ -56,8 +59,8 @@ def analyze_company_pages_agentic(
     and tests pass fakes. When any is ``None`` its tool is simply not offered — which
     is how the config feature flags disable them. Because these external tools exist,
     ``pages`` may be empty (thin or skipped crawl) and the agent can still gather
-    evidence via web_search/fetch_url/list_job_openings (and, when enabled, paid Clay
-    enrichment).
+    evidence via web_search/fetch_url/list_job_openings/lookup_sec_filings (and, when
+    enabled, paid Clay enrichment).
     """
     settings = settings or Settings()
     if prompt_config is None:
@@ -73,6 +76,8 @@ def analyze_company_pages_agentic(
         settings=settings,
         clay_provider=clay_provider if clay_company_enrich_enabled else None,
         job_board_provider=job_board_provider,
+        sec_edgar_provider=sec_edgar_provider,
+        ticker=ticker,
     )
     pre_enrich_block = pre_enrich.as_prompt_block() if pre_enrich is not None else ""
 
@@ -84,6 +89,8 @@ def analyze_company_pages_agentic(
         clay_provider=clay_provider,
         job_board_provider=job_board_provider,
         job_board_max_jobs=settings.job_board_max_jobs,
+        sec_edgar_provider=sec_edgar_provider,
+        sec_edgar_max_filings=settings.sec_edgar_max_filings,
         clay_company_enrich_enabled=clay_company_enrich_enabled,
         clay_find_people_enabled=clay_find_people_enabled,
         clay_enrich_person_enabled=clay_enrich_person_enabled,

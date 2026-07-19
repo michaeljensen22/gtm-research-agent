@@ -372,6 +372,7 @@ def test_agentic_analyzer_uses_clay_enrich_then_submits_report():
         prompt_config=_PROMPT,
         client=client,
         clay_provider=clay_provider,
+        clay_company_enrich_enabled=True,
     )
 
     assert result.report.company_summary == "Acme automates RevOps workflows."

@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from gtm_research_agent.api.mappers import to_site_crawl_response
-from gtm_research_agent.models.requests import SiteCrawlRequest
+from gtm_research_agent.models.requests import AnalyzeRequest, SiteCrawlRequest
 from gtm_research_agent.models.responses import SiteCrawlJobResponse, SiteCrawlJobStatusResponse
 from gtm_research_agent.services.crawler.site_crawler import (
     STOPPED_QUEUE_EXHAUSTED,
@@ -12,6 +12,20 @@ from gtm_research_agent.services.crawler.site_crawler import (
     SiteCrawlResult,
     SiteCrawlStats,
 )
+
+
+def test_analyze_request_accepts_optional_ticker():
+    request = AnalyzeRequest(icp_profile_id="icp-1", ticker="DIS")
+
+    assert request.icp_profile_id == "icp-1"
+    assert request.ticker == "DIS"
+
+
+def test_analyze_request_ticker_defaults_to_none():
+    request = AnalyzeRequest()
+
+    assert request.icp_profile_id is None
+    assert request.ticker is None
 
 
 def test_site_crawl_request_accepts_url_only():
