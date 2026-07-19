@@ -226,6 +226,7 @@ def test_gather_pre_enrichment_sec_uses_clay_ticker_between_map_and_label():
         "https://contoso.example/",
         settings=Settings(enable_pre_enrichment=True),
         clay_provider=_ClayWithTicker(),
+        clay_company_enrich_enabled=True,
         sec_edgar_provider=provider,
     )
 
@@ -233,6 +234,34 @@ def test_gather_pre_enrichment_sec_uses_clay_ticker_between_map_and_label():
     assert result.sec_edgar is not None
     assert result.sec_edgar["status"] == "ok"
     assert provider.calls[0][0] == "MSFT"
+
+
+def test_gather_pre_enrichment_runs_clay_for_sec_when_pre_enrichment_disabled():
+    class _ClayWithTicker(_FakeClay):
+        def enrich(self, domain, entity_type, fields):
+            return ClayEnrichmentResult(
+                status="ok",
+                data={"stock_ticker": "CRM"},
+                credits_used=2,
+            )
+
+    provider = _FakeSecEdgar(
+        result=SecEdgarResult(status="ok", query="CRM", ticker="CRM")
+    )
+
+    result = gather_pre_enrichment(
+        "https://salesforce.example/",
+        settings=Settings(enable_pre_enrichment=False),
+        clay_provider=_ClayWithTicker(),
+        clay_company_enrich_enabled=True,
+        sec_edgar_provider=provider,
+    )
+
+    assert result is not None
+    assert result.clay_company is None
+    assert result.sec_edgar is not None
+    assert result.sec_edgar["status"] == "ok"
+    assert provider.calls[0][0] == "CRM"
 
 
 def test_gather_pre_enrichment_with_fake_providers():

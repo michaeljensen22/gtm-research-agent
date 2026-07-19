@@ -59,7 +59,7 @@ The model plans which pages to read (or search/fetch) for each research question
 
 `web_search` and `fetch_url` are feature-flagged via `ENABLE_WEB_SEARCH` / `ENABLE_FETCH_URL` (both default ON). `list_job_openings` is gated by `ENABLE_JOB_BOARDS` (default ON). `lookup_sec_filings` is gated by `ENABLE_SEC_EDGAR` (default ON). When disabled, the tool is simply not offered to the agent. They use **free/open, keyless** sources only — no paid data vendors. All are available in agentic mode only.
 
-When `ENABLE_PRE_ENRICHMENT=true` (default), the runner gathers Clay company enrichment (if configured) and a job-board lookup **before** the agentic loop and injects a "Pre-gathered context" block into the kickoff user message so the agent starts with firmographics/hiring signal. When `ENABLE_SEC_EDGAR=true` (default), analysis also **pre-fetches** the latest 10-K/10-Q for public companies into that kickoff block (independent of Clay/jobs pre-enrichment); tickers are resolved deterministically from an optional `"ticker"` field on the analyze request, `config/domain_tickers.yaml`, Clay enrichment (when present), or an exact domain-label match (e.g. `aapl.com` → AAPL) — not fuzzy company-name guessing. `lookup_sec_filings` remains available for follow-ups (prefer tickers).
+When `ENABLE_PRE_ENRICHMENT=true` (default), the runner gathers Clay company enrichment (if configured) and a job-board lookup **before** the agentic loop and injects a "Pre-gathered context" block into the kickoff user message so the agent starts with firmographics/hiring signal. When `ENABLE_SEC_EDGAR=true` (default), analysis also **pre-fetches** the latest 10-K/10-Q for public companies into that kickoff block. SEC tickers are resolved deterministically — no domain-label guessing — in this order: optional `"ticker"` on the analyze request, `config/domain_tickers.yaml`, then Clay company enrichment (when `ENABLE_CLAY_ENRICH` + `CLAY_ENRICH_ROUTINE_ID` are set; Clay runs for SEC even if `ENABLE_PRE_ENRICHMENT=false`). If no ticker resolves, SEC pre-fetch is skipped with `status: skipped` / `reason: no_ticker_resolved` (typical for private companies). `lookup_sec_filings` remains available for follow-ups (prefer tickers).
 
 #### Optional paid enrichment — `clay_enrich` (Sprint 10, off by default)
 
@@ -550,7 +550,7 @@ tests/
 | `SEC_EDGAR_MAX_FILINGS` | `3` | Max filings returned by EDGAR lookups |
 | `SEC_EDGAR_EXCERPT_CHARS` | `5000` | Max characters of primary-document excerpt |
 | `SEC_EDGAR_USER_AGENT` | `GTM-Research-Agent/0.1.0 michael@callmejensen.com` | Required by SEC (`AppName email`); parenthetical UAs often get 403 |
-| `ENABLE_PRE_ENRICHMENT` | `true` | Gather Clay company + job boards before the agentic loop and inject into kickoff |
+| `ENABLE_PRE_ENRICHMENT` | `true` | Gather Clay company + job boards before the agentic loop and inject into kickoff (Clay also runs for SEC ticker resolution when configured, even if this is off) |
 | `ENABLE_CLAY_ENRICH` | `false` | Offer the agent the paid `clay_enrich` tool; requires `CLAY_ENRICH_ROUTINE_ID` too; agentic mode only |
 | `CLAY_CLI_PATH` | `clay` | Path to (or name of) the `clay` binary |
 | `CLAY_ENRICH_ROUTINE_ID` | *(empty)* | Workspace routine used for company enrichment — REQUIRED to enable the tool; find via `clay routines list` |

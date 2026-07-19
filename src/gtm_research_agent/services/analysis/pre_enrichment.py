@@ -2,10 +2,11 @@
 
 When enabled, runs Clay company enrichment (if configured) and a free job-board
 lookup. Separately, when an SEC EDGAR provider is injected, always pulls recent
-10-K / 10-Q filings for public companies. Results are formatted into a compact
-block injected into the kickoff user message so the agent starts with
-firmographics, hiring signal, and grounded filing excerpts instead of discovering
-them mid-loop.
+10-K / 10-Q filings for public companies. Clay company enrich also runs for SEC
+ticker resolution when configured, even if broader pre-enrichment is off.
+Results are formatted into a compact block injected into the kickoff user message
+so the agent starts with firmographics, hiring signal, and grounded filing
+excerpts instead of discovering them mid-loop.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from gtm_research_agent.services.analysis.job_boards import (
     job_result_to_dict,
 )
 from gtm_research_agent.services.analysis.sec_edgar import (
-    HttpSecEdgarProvider,
     SecEdgarProvider,
     load_domain_tickers,
     resolve_sec_ticker,
@@ -73,14 +73,17 @@ def gather_pre_enrichment(
     *,
     settings: Settings,
     clay_provider: ClayEnrichmentProvider | None = None,
+    clay_company_enrich_enabled: bool = False,
     job_board_provider: JobBoardProvider | None = None,
     sec_edgar_provider: SecEdgarProvider | None = None,
     ticker: str | None = None,
 ) -> PreEnrichmentBundle | None:
     """Return a pre-enrichment bundle, or None when nothing is enabled / no domain.
 
-    Clay/jobs run only when ``enable_pre_enrichment`` is on. SEC EDGAR runs whenever
-    ``sec_edgar_provider`` is injected (independent of the Clay/jobs flag).
+    Clay/jobs appear in the kickoff block only when ``enable_pre_enrichment`` is on.
+    Clay company enrich also runs (without appearing in the block) when SEC EDGAR
+    pre-fetch is active and company enrich is configured — so tickers come from
+    Clay rather than domain-label guessing.
     """
     if not settings.enable_pre_enrichment and sec_edgar_provider is None:
         return None
@@ -88,56 +91,41 @@ def gather_pre_enrichment(
     if not domain:
         return None
 
-    clay_payload = None
-    jobs_payload = None
-    if settings.enable_pre_enrichment:
-        if clay_provider is not None:
-            result = clay_provider.enrich(domain, "company", [])
-            clay_payload = {
-                "status": result.status,
-                "data": result.data,
-                "credits_used": result.credits_used,
-                "error": result.error,
-            }
+    clay_for_kickoff = settings.enable_pre_enrichment and clay_provider is not None
+    clay_for_sec = (
+        sec_edgar_provider is not None
+        and clay_provider is not None
+        and clay_company_enrich_enabled
+    )
+    clay_payload: dict | None = None
+    if clay_for_kickoff or clay_for_sec:
+        result = clay_provider.enrich(domain, "company", [])
+        clay_payload = {
+            "status": result.status,
+            "data": result.data,
+            "credits_used": result.credits_used,
+            "error": result.error,
+        }
 
-        if job_board_provider is not None:
-            jobs = job_board_provider.list_openings(
-                domain,
-                max_jobs=settings.job_board_max_jobs,
-                engineering_only=True,
-            )
-            jobs_payload = job_result_to_dict(jobs)
+    jobs_payload = None
+    if settings.enable_pre_enrichment and job_board_provider is not None:
+        jobs = job_board_provider.list_openings(
+            domain,
+            max_jobs=settings.job_board_max_jobs,
+            engineering_only=True,
+        )
+        jobs_payload = job_result_to_dict(jobs)
 
     sec_payload = None
     if sec_edgar_provider is not None:
         domain_tickers = load_domain_tickers(settings.domain_tickers_file)
-        ticker_index: dict[str, str] | None = None
-        if isinstance(sec_edgar_provider, HttpSecEdgarProvider):
-            try:
-                ticker_index = sec_edgar_provider.known_ticker_index()
-            except Exception:  # noqa: BLE001 - index is optional for resolution step (c)
-                ticker_index = None
-
+        clay_data = clay_payload.get("data") if clay_payload else None
         resolved_ticker = resolve_sec_ticker(
             domain,
             ticker=ticker,
             domain_tickers=domain_tickers,
-            ticker_index=None,
+            clay_ticker=ticker_from_clay_data(clay_data),
         )
-        if resolved_ticker is None and clay_payload is not None:
-            clay_data = clay_payload.get("data")
-            resolved_ticker = resolve_sec_ticker(
-                domain,
-                domain_tickers=domain_tickers,
-                clay_ticker=ticker_from_clay_data(clay_data),
-                ticker_index=None,
-            )
-        if resolved_ticker is None:
-            resolved_ticker = resolve_sec_ticker(
-                domain,
-                domain_tickers=domain_tickers,
-                ticker_index=ticker_index,
-            )
 
         if resolved_ticker is None:
             sec_payload = {
@@ -180,7 +168,7 @@ def gather_pre_enrichment(
     )
     return PreEnrichmentBundle(
         domain=domain,
-        clay_company=clay_payload,
+        clay_company=clay_payload if clay_for_kickoff else None,
         job_openings=jobs_payload,
         sec_edgar=sec_payload,
     )

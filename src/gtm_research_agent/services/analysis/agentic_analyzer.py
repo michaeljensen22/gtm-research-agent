@@ -74,7 +74,8 @@ def analyze_company_pages_agentic(
     pre_enrich = gather_pre_enrichment(
         seed_url,
         settings=settings,
-        clay_provider=clay_provider if clay_company_enrich_enabled else None,
+        clay_provider=clay_provider,
+        clay_company_enrich_enabled=clay_company_enrich_enabled,
         job_board_provider=job_board_provider,
         sec_edgar_provider=sec_edgar_provider,
         ticker=ticker,

@@ -276,9 +276,8 @@ def test_load_domain_tickers_normalizes_hosts_and_values(tmp_path):
     }
 
 
-def test_resolve_sec_ticker_order_explicit_map_clay_label():
+def test_resolve_sec_ticker_order_explicit_map_clay():
     domain_tickers = {"disney.com": "DIS", "thewaltdisneycompany.com": "DIS"}
-    ticker_index = {"aapl": "AAPL", "msft": "MSFT"}
 
     assert resolve_sec_ticker("disney.com", ticker="AAPL", domain_tickers=domain_tickers) == "AAPL"
     assert resolve_sec_ticker("disney.com", domain_tickers=domain_tickers) == "DIS"
@@ -287,19 +286,25 @@ def test_resolve_sec_ticker_order_explicit_map_clay_label():
             "contoso.example",
             domain_tickers=domain_tickers,
             clay_ticker="MSFT",
-            ticker_index=ticker_index,
         )
         == "MSFT"
     )
-    assert resolve_sec_ticker("aapl.com", domain_tickers=domain_tickers, ticker_index=ticker_index) == "AAPL"
+    assert resolve_sec_ticker("aapl.com", domain_tickers=domain_tickers) is None
     assert resolve_sec_ticker("thewaltdisneycompany.com", domain_tickers={}) is None
-    assert resolve_sec_ticker("privatestartup.io", domain_tickers=domain_tickers, ticker_index=ticker_index) is None
+    assert resolve_sec_ticker("privatestartup.io", domain_tickers=domain_tickers) is None
 
 
-def test_ticker_from_clay_data_reads_obvious_fields():
+def test_ticker_from_clay_data_reads_common_fields_and_shapes():
     assert ticker_from_clay_data({"ticker": "dis"}) == "DIS"
     assert ticker_from_clay_data({"Stock Ticker": "AAPL"}) == "AAPL"
+    assert ticker_from_clay_data({"stock_ticker": "msft"}) == "MSFT"
+    assert ticker_from_clay_data({"symbol": "goog"}) == "GOOG"
+    assert ticker_from_clay_data({"ticker": "NASDAQ:AAPL"}) == "AAPL"
+    assert ticker_from_clay_data({"ticker": "DIS (NYSE)"}) == "DIS"
+    assert ticker_from_clay_data({"stock": {"symbol": "CRM"}}) == "CRM"
+    assert ticker_from_clay_data({"publicly_traded": {"ticker": "NOW"}}) == "NOW"
     assert ticker_from_clay_data({"industry": "Media"}) is None
+    assert ticker_from_clay_data({"ticker": ""}) is None
 
 
 def test_known_ticker_index_builds_from_sec_payload():
@@ -316,7 +321,7 @@ def test_known_ticker_index_builds_from_sec_payload():
 
     assert index["aapl"] == "AAPL"
     assert index["msft"] == "MSFT"
-    assert resolve_sec_ticker("aapl.com", ticker_index=index) == "AAPL"
+    assert resolve_sec_ticker("aapl.com", domain_tickers={}) is None
 
 
 def test_project_domain_tickers_map_includes_disney():

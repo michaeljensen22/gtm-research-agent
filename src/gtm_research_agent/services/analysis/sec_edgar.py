@@ -35,6 +35,11 @@ _ARCHIVE_URL = (
 _PREFERRED_FORMS = ("10-K", "10-Q", "8-K")
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
+_TICKER_KEY_RE = re.compile(
+    r"^(stock[_\s-]?ticker|ticker|symbol|trading[_\s-]?symbol)$",
+    re.IGNORECASE,
+)
+_NESTED_TICKER_KEYS = ("stock", "publicly_traded", "public_company", "market_data")
 
 
 @dataclass(frozen=True)
@@ -367,8 +372,15 @@ def company_name_for_seed_domain(
     *,
     settings: Settings,
     sec_edgar_provider: SecEdgarProvider | None = None,
+    ticker: str | None = None,
+    clay_ticker: str | None = None,
 ) -> str | None:
-    """Resolve an official SEC company name from a seed URL's domain ticker map."""
+    """Resolve an official SEC company name using the same ticker path as pre-enrichment.
+
+    At Notion export time Clay payload is usually unavailable; pass ``ticker`` /
+    ``clay_ticker`` when persisted from analysis, otherwise ``config/domain_tickers.yaml``
+    is the primary auto source.
+    """
     if not seed_url or not seed_url.strip():
         return None
 
@@ -380,7 +392,9 @@ def company_name_for_seed_domain(
 
     ticker = resolve_sec_ticker(
         domain,
+        ticker=ticker,
         domain_tickers=load_domain_tickers(settings.domain_tickers_file),
+        clay_ticker=clay_ticker,
     )
     if not ticker:
         return None
@@ -424,17 +438,15 @@ def resolve_sec_ticker(
     *,
     ticker: str | None = None,
     domain_tickers: dict[str, str] | None = None,
-    ticker_index: dict[str, str] | None = None,
     clay_ticker: str | None = None,
 ) -> str | None:
     """Resolve a SEC ticker deterministically for pre-enrichment.
 
-    Resolution order (no fuzzy company-name matching):
+    Resolution order (no fuzzy company-name or domain-label guessing):
     1. Explicit ``ticker`` from the analyze request (normalized uppercase).
     2. ``domain_tickers`` map lookup (host normalized, www stripped).
     3. Optional ``clay_ticker`` when clearly present in Clay enrichment data.
-    4. Domain first label exactly matches a key in ``ticker_index`` (case-insensitive).
-    5. Otherwise ``None``.
+    4. Otherwise ``None`` (private company, missing Clay ticker, or unmapped domain).
     """
     explicit = (ticker or "").strip().upper()
     if explicit:
@@ -450,21 +462,47 @@ def resolve_sec_ticker(
     if clay:
         return clay
 
-    if host and ticker_index:
-        label = host.split(".", 1)[0].strip().lower()
-        if label and label in ticker_index:
-            return ticker_index[label]
     return None
 
 
+def _normalize_ticker_value(value: Any) -> str | None:
+    """Normalize a raw ticker string from Clay (handles exchange prefixes/suffixes)."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if ":" in raw:
+        _, raw = raw.rsplit(":", 1)
+        raw = raw.strip()
+    raw = re.sub(r"\s*\([^)]*\)\s*$", "", raw).strip()
+    if not raw or len(raw) > 10:
+        return None
+    return raw.upper()
+
+
 def ticker_from_clay_data(data: Any) -> str | None:
-    """Extract an obvious ticker symbol from Clay company enrichment data."""
+    """Extract a ticker symbol from Clay company enrichment data.
+
+    Handles common Clay field names/shapes: flat keys (``ticker``, ``stock_ticker``,
+    ``symbol``), exchange-prefixed values (``NASDAQ:AAPL``), and nested objects.
+    """
     if not isinstance(data, dict):
         return None
-    for key in ("ticker", "stock_ticker", "Stock Ticker", "Ticker"):
-        value = data.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip().upper()
+
+    for key, value in data.items():
+        if isinstance(key, str) and _TICKER_KEY_RE.match(key.strip()):
+            ticker = _normalize_ticker_value(value)
+            if ticker:
+                return ticker
+
+    for nested_key in _NESTED_TICKER_KEYS:
+        nested = data.get(nested_key)
+        if isinstance(nested, dict):
+            ticker = ticker_from_clay_data(nested)
+            if ticker:
+                return ticker
+
     return None
 
 
