@@ -51,6 +51,13 @@ def test_crawl_invalid_url_returns_422():
     assert response.status_code == 422
 
 
+def test_crawl_private_url_returns_422_without_fetching():
+    response = client.post("/research/crawl", json={"url": "http://127.0.0.1/admin"})
+
+    assert response.status_code == 422
+    assert "non-public" in response.json()["detail"]
+
+
 def test_crawl_fetch_error_returns_502():
     from gtm_research_agent.core.exceptions import FetchError
 

@@ -14,6 +14,7 @@ from gtm_research_agent.core.exceptions import (
     LLMError,
     PageTooLargeError,
     RobotsDisallowedError,
+    UnsafeURLError,
 )
 from gtm_research_agent.core.logging import JsonFormatter
 
@@ -25,6 +26,13 @@ def _build_test_app() -> FastAPI:
     @app.get("/fetch-error")
     def raise_fetch_error() -> None:
         raise FetchError("Failed to fetch URL: connection timeout", url="https://example.com")
+
+    @app.get("/unsafe-url")
+    def raise_unsafe_url() -> None:
+        raise UnsafeURLError(
+            "URL hostname resolves to a non-public IP address: 127.0.0.1",
+            url="http://127.0.0.1",
+        )
 
     @app.get("/page-too-large")
     def raise_page_too_large() -> None:
@@ -69,6 +77,16 @@ def _build_test_app() -> FastAPI:
 
 
 client = TestClient(_build_test_app())
+
+
+def test_unsafe_url_handler_returns_422_with_url():
+    response = client.get("/unsafe-url")
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "URL hostname resolves to a non-public IP address: 127.0.0.1",
+        "url": "http://127.0.0.1",
+    }
 
 
 def test_fetch_error_handler_returns_502_with_url():

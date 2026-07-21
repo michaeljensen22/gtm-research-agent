@@ -16,6 +16,7 @@ from gtm_research_agent.core.exceptions import (
     PageTooLargeError,
     ProspectingJobNotFoundError,
     RobotsDisallowedError,
+    UnsafeURLError,
 )
 from gtm_research_agent.core.logging import get_logger
 
@@ -31,6 +32,17 @@ def _error_content(exc: Exception, **fields: str | int | None) -> dict[str, str 
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(UnsafeURLError)
+    async def unsafe_url_handler(_request: Request, exc: UnsafeURLError) -> JSONResponse:
+        logger.warning(
+            "unsafe URL rejected",
+            extra={"event": "unsafe_url", "url": exc.url, "error": str(exc)},
+        )
+        return JSONResponse(
+            status_code=422,
+            content=_error_content(exc, url=exc.url),
+        )
+
     @app.exception_handler(FetchError)
     async def fetch_error_handler(_request: Request, exc: FetchError) -> JSONResponse:
         logger.warning(

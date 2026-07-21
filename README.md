@@ -1,8 +1,39 @@
 # GTM Research Agent
 
-Proof-of-concept FastAPI service for **GTM account research**: crawl a company site, run **agentic LLM analysis** (and optional ICP qualification), or run a lighter **Clay-first prospecting** flow for people outreach. Designed to be run locally and explored via the API — not a hosted product.
+[![Tests](https://github.com/michaeljensen22/gtm-research-agent/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/michaeljensen22/gtm-research-agent/actions/workflows/test.yml)
 
-It crawls company websites into a **prioritized site index**, then analyzes with tool-using agents (default provider: Meta Muse Spark). Free tools include `web_search` (DuckDuckGo) and `fetch_url`; optional paid Clay enrichment/people routines and Notion export are off by default.
+A local-first FastAPI service that turns a company URL into an evidence-backed GTM account brief. It prioritizes high-signal pages, lets a bounded tool-using LLM investigate the crawl plus public sources, and can qualify the account against a reusable ICP.
+
+Technically, the project combines asynchronous job orchestration, a configurable priority crawler, SQLite persistence, provider-agnostic LLM tool use, deterministic SEC enrichment, and optional Clay and Notion integrations. See the checked-in [Disney → Cursor sample deliverable](docs/examples/disney-cursor-report.md).
+
+> **Local use only:** the API is unauthenticated. Do not expose it to the public internet or deploy it as-is.
+
+## Quickstart
+
+```bash
+git clone https://github.com/michaeljensen22/gtm-research-agent.git
+cd gtm-research-agent
+uv sync --extra dev
+cp .env.example .env
+uv run uvicorn gtm_research_agent.main:app --reload
+```
+
+In another terminal, run the end-to-end Disney demo after adding an LLM key to `.env`:
+
+```bash
+uv run python scripts/demo.py
+# Crawl without an LLM key:
+uv run python scripts/demo.py --crawl-only
+```
+
+The script polls state changes and writes the completed report to `disney-report.md`. Use `--help` for URL, ticker, ICP, polling, timeout, and output options.
+
+### Privacy, data flow, and cost
+
+- SQLite stores full crawled page text, generated reports, ICP profiles, and prospect/person data locally under `data/`.
+- The configured LLM provider receives research context needed to produce the report.
+- Clay and Notion receive relevant company, person, or report data only when those optional integrations are enabled and invoked.
+- Agentic analysis can make multiple model calls and cost more than single-shot analysis; hard iteration and enrichment limits bound each run.
 
 ## What it does
 
@@ -19,7 +50,7 @@ Send a company URL and receive homepage metadata immediately:
 
 Submit a company URL and get a **job ID** back instantly. Poll for status until the crawl completes.
 
-Sprint 3 crawls high-signal GTM pages first (pricing, about, product) under a page budget — not random link order. Results are stored in SQLite with full page text.
+The crawler visits high-signal GTM pages first (pricing, about, product) under a page budget — not random link order. Results are stored in SQLite with full page text.
 
 **Discovery sources:**
 
@@ -29,7 +60,7 @@ Sprint 3 crawls high-signal GTM pages first (pricing, about, product) under a pa
 
 **Operator-tunable strategy** lives in `config/crawl_priorities.yaml` (weights, excludes, English/US locale rules). Not per-request API input.
 
-**Signal quality (Sprint 6):** extraction keeps only main content (drops `nav`/`header`/`footer`/`aside`/`form` boilerplate), URL normalization strips tracking params (`utm_*`, `gclid`, `icid`, …) so tracking variants collapse to one page, a per-path-prefix cap (`MAX_URLS_PER_PATH_PREFIX`) stops a single large directory from eating the budget, and near-empty pages are dropped before analysis (`MIN_PAGE_TEXT_LENGTH`).
+**Signal quality:** extraction keeps only main content (drops `nav`/`header`/`footer`/`aside`/`form` boilerplate), URL normalization strips tracking params (`utm_*`, `gclid`, `icid`, …) so tracking variants collapse to one page, a per-path-prefix cap (`MAX_URLS_PER_PATH_PREFIX`) stops a single large directory from eating the budget, and near-empty pages are dropped before analysis (`MIN_PAGE_TEXT_LENGTH`).
 
 ### Agentic LLM analysis — `POST /research/analyze/{crawl_job_id}` (async job)
 
@@ -47,12 +78,12 @@ After a site crawl completes, submit the **crawl job ID** to generate a structur
 | `list_pages` | See every crawled page (URL, title, priority score, length) |
 | `read_page` | Read the full text of one crawled page on demand |
 | `search_pages` | Find crawled pages mentioning a term (e.g. "pricing", "SOC 2") |
-| `web_search` | **(Sprint 9)** Search the open web via DuckDuckGo (keyless) to discover external URLs — news, careers, third-party write-ups. Returns `{title, url, snippet}` results |
-| `fetch_url` | **(Sprint 9)** Fetch one specific web URL on demand and return its extracted title + main text (reuses the crawler's HTTP fetch, extractor, and robots.txt checker) |
-| `list_job_openings` | **(Sprint 11)** Free public job-board lookup (Ashby / Greenhouse / Lever). Returns hiring signal for a domain-derived slug |
+| `web_search` | Search the open web via DuckDuckGo (keyless) to discover external URLs — news, careers, third-party write-ups. Returns `{title, url, snippet}` results |
+| `fetch_url` | Fetch one specific web URL on demand and return its extracted title + main text (reuses the crawler's HTTP fetch, extractor, and robots.txt checker) |
+| `list_job_openings` | Free public job-board lookup (Ashby / Greenhouse / Lever). Returns hiring signal for a domain-derived slug |
 | `lookup_sec_filings` | Free SEC EDGAR lookup for **public companies** (ticker or name → recent 10-K / 10-Q / 8-K + optional excerpt). Returns `not_found` for private/unknown |
-| `clay_enrich` | **(Sprint 10)** OPTIONAL, **paid**, off by default. Enrich a company via the [Clay](https://clay.com) CLI (firmographics, headcount, tech stack, funding, contacts) for signal not on the website. Returns `{domain, status, data, credits_used, error}`. Only offered when enabled **and** a routine id is configured (`clay login` session required) |
-| `clay_find_people` / `clay_enrich_person` | **(Sprint 11)** OPTIONAL paid Clay people tools (gated by `CLAY_FIND_PEOPLE_ROUTINE_ID` / `CLAY_ENRICH_PERSON_ROUTINE_ID`) for outreach personas |
+| `clay_enrich` | OPTIONAL, **paid**, off by default. Enrich a company via the [Clay](https://clay.com) CLI (firmographics, headcount, tech stack, funding, contacts) for signal not on the website. Returns `{domain, status, data, credits_used, error}`. Only offered when enabled **and** a routine id is configured (`clay login` session required) |
+| `clay_find_people` / `clay_enrich_person` | OPTIONAL paid Clay people tools (gated by `CLAY_FIND_PEOPLE_ROUTINE_ID` / `CLAY_ENRICH_PERSON_ROUTINE_ID`) for outreach personas |
 | `submit_report` | Finish by submitting the structured report (optional `evidence` citations; required evidence + optional `target_personas` when qualifying against an ICP) |
 
 The model plans which pages to read (or search/fetch) for each research question, then calls `submit_report` once. When the crawl is thin or empty, the agent is instructed to lean on `web_search` + `fetch_url` to fill evidence gaps before finishing — so agentic analysis can run even when a crawl surfaced few usable pages. A hard iteration cap (`AGENTIC_MAX_ITERATIONS`) bounds cost. This leverages Meta Muse Spark's agentic tool-use strengths.
@@ -61,7 +92,7 @@ The model plans which pages to read (or search/fetch) for each research question
 
 When `ENABLE_PRE_ENRICHMENT=true` (default), the runner gathers Clay company enrichment (if configured) and a job-board lookup **before** the agentic loop and injects a "Pre-gathered context" block into the kickoff user message so the agent starts with firmographics/hiring signal. When `ENABLE_SEC_EDGAR=true` (default), analysis also **pre-fetches** the latest 10-K/10-Q for public companies into that kickoff block. SEC tickers are resolved deterministically — no domain-label guessing — in this order: optional `"ticker"` on the analyze request, `config/domain_tickers.yaml`, then Clay company enrichment (when `ENABLE_CLAY_ENRICH` + `CLAY_ENRICH_ROUTINE_ID` are set; Clay runs for SEC even if `ENABLE_PRE_ENRICHMENT=false`). If no ticker resolves, SEC pre-fetch is skipped with `status: skipped` / `reason: no_ticker_resolved` (typical for private companies). `lookup_sec_filings` remains available for follow-ups (prefer tickers).
 
-#### Optional paid enrichment — `clay_enrich` (Sprint 10, off by default)
+#### Optional paid enrichment — `clay_enrich` (off by default)
 
 For firmographics/headcount/tech-stack/funding that aren't published on a company's website, the agent can optionally enrich a company via **[Clay](https://clay.com)**, a paid GTM data platform. Unlike `web_search`/`fetch_url`, this is a **paid capability and is disabled by default**.
 
@@ -102,11 +133,11 @@ curl -sS -X POST "http://localhost:8000/research/analyze/{job_id}/notion" \
   | python3 -m json.tool
 ```
 
-Set `ANALYSIS_MODE=single_shot` to fall back to Sprint 4 behavior (top-N pages, one call). Single-shot uses crawled pages only.
+Set `ANALYSIS_MODE=single_shot` for top-N-page analysis in one call. Single-shot uses crawled pages only.
 
 Requires `MODEL_API_KEY` in `.env` (Meta Muse Spark via Meta Model API). Prompt strategy is tunable in `config/agentic_analysis_prompt.yaml` (agentic) and `config/analysis_prompt.yaml` (single-shot).
 
-### ICP profiles + account qualification — `POST /research/icp-profiles` (Sprint 7)
+### ICP profiles + account qualification — `POST /research/icp-profiles`
 
 By default the report is generalized ("describe this company"). Define a reusable **ICP profile** (who you sell, who you sell to) and pass its `icp_profile_id` when you analyze, and the agent instead **qualifies the account for that seller**. The report gains a `qualification` block:
 
@@ -203,7 +234,7 @@ ICP_ID=b4fd1cc6-b257-4919-86ea-ffb8a6f2150e   # replace with yours
 # Start crawl
 CRAWL=$(curl -sS -X POST http://localhost:8000/research/crawl/site \
   -H 'Content-Type: application/json' \
-  -d '{"url":"https://www.linear.app","max_pages":8}')
+  -d '{"url":"https://thewaltdisneycompany.com","max_pages":8}')
 echo "$CRAWL" | python3 -m json.tool
 CRAWL_ID=$(echo "$CRAWL" | python3 -c "import sys,json; print(json.load(sys.stdin)['job_id'])")
 
@@ -233,7 +264,7 @@ Requires `CLAY_FIND_PEOPLE_ROUTINE_ID`. No prior crawl needed.
 ```bash
 JOB=$(curl -sS -X POST http://localhost:8000/research/prospect \
   -H 'Content-Type: application/json' \
-  -d "{\"url\":\"https://www.linear.app\",\"icp_profile_id\":\"$ICP_ID\"}")
+  -d "{\"url\":\"https://thewaltdisneycompany.com\",\"icp_profile_id\":\"$ICP_ID\"}")
 echo "$JOB" | python3 -m json.tool
 JOB_ID=$(echo "$JOB" | python3 -c "import sys,json; print(json.load(sys.stdin)['job_id'])")
 
@@ -373,7 +404,7 @@ Point to a different file via `CRAWL_PRIORITIES_FILE` in `.env`.
 
 Switch modes with `ANALYSIS_MODE` (`agentic` or `single_shot`).
 
-## Reliability (Sprint 8)
+## Reliability
 
 Analysis is hardened so structured reports/qualifications don't fail to parse in normal operation:
 
@@ -515,6 +546,7 @@ tests/
 | `HTTP_TIMEOUT_SECONDS` | `10.0` | Timeout for outbound HTTP requests |
 | `USER_AGENT` | `GTM-Research-Agent/0.1.0` | User-Agent header (also used for robots.txt) |
 | `MAX_RESPONSE_BYTES` | `5000000` | Maximum allowed response size (5 MB) |
+| `MAX_REDIRECTS` | `5` | Maximum redirect hops; every destination is revalidated against the public-network URL policy |
 | `MAX_PAGES_DEFAULT` | `10` | Default page limit for site crawls |
 | `MAX_PAGES_LIMIT` | `50` | Hard cap on pages per site crawl |
 | `MAX_DEPTH_DEFAULT` | `2` | Default link depth from seed URL |
@@ -600,6 +632,6 @@ Analyze:  POST /analyze/{crawl_job_id} (icp_profile_id?)  →  analysis_job_runn
 
 **Shipped free/open research tools:** the toolbox already includes keyless `web_search` / `fetch_url`, public job-board lookups (`list_job_openings`), and SEC EDGAR filings (`lookup_sec_filings`) for public companies. Pre-enrichment (Clay company + job boards before the agentic loop) is also available via `ENABLE_PRE_ENRICHMENT`.
 
-**Clay enrichment follow-ups:** Sprint 10 ships the CLI-backed provider behind `ClayEnrichmentProvider`. People tools (`clay_find_people` / `clay_enrich_person`) and Clay-first prospecting are available when routine ids are configured.
+**Clay enrichment follow-ups:** the CLI-backed provider sits behind `ClayEnrichmentProvider`. People tools (`clay_find_people` / `clay_enrich_person`) and Clay-first prospecting are available when routine ids are configured.
 
 Intentionally deferred: ICP profile updates (`PUT`), biasing the crawl itself by ICP, transcript analysis, outbound messaging generation, Postgres, distributed/durable task queues, persisting the agent's tool-call trace, and a parse-repair loop for the agentic path (agentic already self-corrects via `submit_report` validation).

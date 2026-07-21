@@ -7,6 +7,11 @@ from gtm_research_agent.core.config import Settings
 from gtm_research_agent.core.logging import get_logger
 from gtm_research_agent.services.crawler.link_extractor import normalize_url
 from gtm_research_agent.services.crawler.robots import origin_from_url
+from gtm_research_agent.services.crawler.url_safety import (
+    Resolver,
+    resolver_for_client,
+    validate_public_http_url,
+)
 
 logger = get_logger(__name__)
 
@@ -19,6 +24,7 @@ def discover_sitemap_urls(
     origin: str,
     settings: Settings | None = None,
     client: httpx.Client | None = None,
+    resolver: Resolver | None = None,
 ) -> list[str]:
     """Discover same-origin page URLs from /sitemap.xml.
 
@@ -26,7 +32,16 @@ def discover_sitemap_urls(
     """
     settings = settings or Settings()
     normalized_origin = origin_from_url(origin)
-    sitemap_body = _fetch_sitemap(sitemap_url(normalized_origin), settings=settings, client=client)
+    active_resolver = resolver_for_client(client, resolver)
+    validated_sitemap_url = validate_public_http_url(
+        sitemap_url(normalized_origin),
+        resolver=active_resolver,
+    )
+    sitemap_body = _fetch_sitemap(
+        validated_sitemap_url,
+        settings=settings,
+        client=client,
+    )
 
     if sitemap_body is None:
         return []
@@ -124,6 +139,7 @@ def _get(
             url,
             headers=headers,
             timeout=settings.http_timeout_seconds,
+            follow_redirects=False,
         )
 
     with httpx.Client() as owned_client:
@@ -131,4 +147,5 @@ def _get(
             url,
             headers=headers,
             timeout=settings.http_timeout_seconds,
+            follow_redirects=False,
         )

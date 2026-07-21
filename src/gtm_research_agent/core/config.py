@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = 10.0
     user_agent: str = "GTM-Research-Agent/0.1.0"
     max_response_bytes: int = 5_000_000
+    max_redirects: int = Field(default=5, ge=0, le=20)
 
     # Crawl limits (Sprint 2)
     max_pages_default: int = 10

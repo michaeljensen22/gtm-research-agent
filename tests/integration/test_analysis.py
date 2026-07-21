@@ -44,6 +44,14 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test.db"))
     monkeypatch.setenv("LLM_PROVIDER", "meta")
     monkeypatch.setenv("MODEL_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "gtm_research_agent.services.crawler.url_safety.resolve_hostname",
+        lambda _host: ["93.184.216.34"],
+    )
+    monkeypatch.setattr(
+        "gtm_research_agent.services.crawler.robots.RobotsChecker._fetch_robots_txt",
+        lambda _self, _origin: None,
+    )
     with TestClient(create_app()) as test_client:
         yield test_client
 

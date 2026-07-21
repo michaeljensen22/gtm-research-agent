@@ -6,6 +6,14 @@ class FetchError(Exception):
         super().__init__(message)
 
 
+class UnsafeURLError(Exception):
+    """Raised when a URL is not safe for a public-network HTTP request."""
+
+    def __init__(self, message: str, url: str | None = None):
+        self.url = url
+        super().__init__(message)
+
+
 class PageTooLargeError(Exception):
     """Raised when a fetched page exceeds the configured size limit."""
 

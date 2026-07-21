@@ -18,6 +18,14 @@ from gtm_research_agent.services.crawler.site_crawler import (
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setattr(
+        "gtm_research_agent.services.crawler.url_safety.resolve_hostname",
+        lambda _host: ["93.184.216.34"],
+    )
+    monkeypatch.setattr(
+        "gtm_research_agent.services.crawler.robots.RobotsChecker._fetch_robots_txt",
+        lambda _self, _origin: None,
+    )
     with TestClient(create_app()) as test_client:
         yield test_client
 
@@ -145,6 +153,16 @@ def test_crawl_site_invalid_url_returns_422(client):
     response = client.post("/research/crawl/site", json={"url": "not-a-url"})
 
     assert response.status_code == 422
+
+
+def test_crawl_site_private_seed_returns_422(client):
+    response = client.post(
+        "/research/crawl/site",
+        json={"url": "http://127.0.0.1/admin"},
+    )
+
+    assert response.status_code == 422
+    assert "non-public" in response.json()["detail"]
 
 
 def test_crawl_site_rejects_invalid_max_pages(client):

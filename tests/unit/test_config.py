@@ -5,12 +5,14 @@ def test_settings_load_from_env_vars(monkeypatch):
     monkeypatch.setenv("HTTP_TIMEOUT_SECONDS", "30.0")
     monkeypatch.setenv("USER_AGENT", "TestAgent/1.0")
     monkeypatch.setenv("MAX_RESPONSE_BYTES", "1000000")
+    monkeypatch.setenv("MAX_REDIRECTS", "3")
 
     settings = Settings()
 
     assert settings.http_timeout_seconds == 30.0
     assert settings.user_agent == "TestAgent/1.0"
     assert settings.max_response_bytes == 1_000_000
+    assert settings.max_redirects == 3
 
 
 def test_settings_use_defaults_when_env_not_set(monkeypatch):
@@ -18,6 +20,7 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
         "HTTP_TIMEOUT_SECONDS",
         "USER_AGENT",
         "MAX_RESPONSE_BYTES",
+        "MAX_REDIRECTS",
         "MAX_PAGES_DEFAULT",
         "MAX_PAGES_LIMIT",
         "MAX_DEPTH_DEFAULT",
@@ -63,6 +66,7 @@ def test_settings_use_defaults_when_env_not_set(monkeypatch):
     assert settings.http_timeout_seconds == 10.0
     assert settings.user_agent == "GTM-Research-Agent/0.1.0"
     assert settings.max_response_bytes == 5_000_000
+    assert settings.max_redirects == 5
     assert settings.max_pages_default == 10
     assert settings.max_pages_limit == 50
     assert settings.max_depth_default == 2

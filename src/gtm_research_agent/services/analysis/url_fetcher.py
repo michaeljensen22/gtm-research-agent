@@ -25,6 +25,7 @@ from gtm_research_agent.core.exceptions import RobotsDisallowedError
 from gtm_research_agent.services.crawler.extractor import extract_page_content
 from gtm_research_agent.services.crawler.fetcher import fetch_url as http_fetch_url
 from gtm_research_agent.services.crawler.robots import RobotsChecker
+from gtm_research_agent.services.crawler.url_safety import Resolver
 
 
 @dataclass(frozen=True)
@@ -55,10 +56,16 @@ class CrawlerPageFetcher:
         *,
         robots: RobotsChecker | None = None,
         client: httpx.Client | None = None,
+        resolver: Resolver | None = None,
     ) -> None:
         self._settings = settings
         self._client = client
-        self._robots = robots or RobotsChecker(settings=settings, client=client)
+        self._resolver = resolver
+        self._robots = robots or RobotsChecker(
+            settings=settings,
+            client=client,
+            resolver=resolver,
+        )
 
     def fetch(self, url: str) -> FetchedPage:
         if not self._robots.can_fetch(url):
@@ -66,7 +73,12 @@ class CrawlerPageFetcher:
                 f"Fetch disallowed by robots.txt: {url}", url=url
             )
 
-        result = http_fetch_url(url, settings=self._settings, client=self._client)
+        result = http_fetch_url(
+            url,
+            settings=self._settings,
+            client=self._client,
+            resolver=self._resolver,
+        )
         extracted = extract_page_content(result.html)
         return FetchedPage(
             url=result.final_url,

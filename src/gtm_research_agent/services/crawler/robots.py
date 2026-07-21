@@ -5,6 +5,11 @@ import httpx
 
 from gtm_research_agent.core.config import Settings
 from gtm_research_agent.core.logging import get_logger
+from gtm_research_agent.services.crawler.url_safety import (
+    Resolver,
+    resolver_for_client,
+    validate_public_http_url,
+)
 
 logger = get_logger(__name__)
 
@@ -21,23 +26,30 @@ def robots_txt_url(origin: str) -> str:
 class RobotsChecker:
     """Checks crawl permission against robots.txt, caching one parser per origin."""
 
-    def __init__(self, settings: Settings | None = None, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        client: httpx.Client | None = None,
+        resolver: Resolver | None = None,
+    ) -> None:
         self._settings = settings or Settings()
         self._client = client
+        self._resolver = resolver_for_client(client, resolver)
         self._parsers: dict[str, RobotFileParser] = {}
         self._allow_all_origins: set[str] = set()
 
     def can_fetch(self, url: str) -> bool:
+        validated_url = validate_public_http_url(url, resolver=self._resolver)
         if not self._settings.respect_robots_txt:
             return True
 
-        origin = origin_from_url(url)
+        origin = origin_from_url(validated_url)
         self._ensure_loaded(origin)
 
         if origin in self._allow_all_origins:
             return True
 
-        return self._parsers[origin].can_fetch(self._settings.user_agent, url)
+        return self._parsers[origin].can_fetch(self._settings.user_agent, validated_url)
 
     def _ensure_loaded(self, origin: str) -> None:
         if origin in self._parsers or origin in self._allow_all_origins:
@@ -53,7 +65,10 @@ class RobotsChecker:
         self._parsers[origin] = parser
 
     def _fetch_robots_txt(self, origin: str) -> str | None:
-        url = robots_txt_url(origin)
+        url = validate_public_http_url(
+            robots_txt_url(origin),
+            resolver=self._resolver,
+        )
         headers = {"User-Agent": self._settings.user_agent}
 
         try:
@@ -87,6 +102,7 @@ class RobotsChecker:
                 url,
                 headers=headers,
                 timeout=self._settings.http_timeout_seconds,
+                follow_redirects=False,
             )
 
         with httpx.Client() as client:
@@ -94,4 +110,5 @@ class RobotsChecker:
                 url,
                 headers=headers,
                 timeout=self._settings.http_timeout_seconds,
+                follow_redirects=False,
             )

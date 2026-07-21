@@ -16,6 +16,11 @@ from gtm_research_agent.services.crawler.link_extractor import extract_links, no
 from gtm_research_agent.services.crawler.robots import RobotsChecker
 from gtm_research_agent.services.crawler.sitemap import discover_sitemap_urls
 from gtm_research_agent.services.crawler.url_scorer import score_url, should_exclude
+from gtm_research_agent.services.crawler.url_safety import (
+    Resolver,
+    resolver_for_client,
+    validate_public_http_url,
+)
 
 logger = get_logger(__name__)
 
@@ -64,13 +69,17 @@ def crawl_site(
     settings: Settings | None = None,
     client: httpx.Client | None = None,
     priority_config: CrawlPriorityConfig | None = None,
+    resolver: Resolver | None = None,
 ) -> SiteCrawlResult:
     settings = settings or Settings()
     max_pages = min(max_pages, settings.max_pages_limit)
     priority_config = priority_config or load_crawl_priority_config(settings.crawl_priorities_file)
 
-    robots = RobotsChecker(settings=settings, client=client)
-    normalized_seed = normalize_url(seed_url)
+    active_resolver = resolver_for_client(client, resolver)
+    robots = RobotsChecker(settings=settings, client=client, resolver=active_resolver)
+    normalized_seed = normalize_url(
+        validate_public_http_url(seed_url, resolver=active_resolver)
+    )
 
     if not robots.can_fetch(normalized_seed):
         raise RobotsDisallowedError(
@@ -137,14 +146,24 @@ def crawl_site(
         enqueue_counter += 1
 
     try_enqueue(normalized_seed, depth=0)
-    for sitemap_url in discover_sitemap_urls(normalized_seed, settings=settings, client=client):
+    for sitemap_url in discover_sitemap_urls(
+        normalized_seed,
+        settings=settings,
+        client=client,
+        resolver=active_resolver,
+    ):
         try_enqueue(sitemap_url, depth=1)
 
     while queue and len(pages) < max_pages:
         _, depth, _, url = heapq.heappop(queue)
 
         try:
-            fetch_result = fetch_url(url, settings=settings, client=client)
+            fetch_result = fetch_url(
+                url,
+                settings=settings,
+                client=client,
+                resolver=active_resolver,
+            )
             extracted = extract_page_content(fetch_result.html)
         except (FetchError, PageTooLargeError) as exc:
             fetch_errors += 1

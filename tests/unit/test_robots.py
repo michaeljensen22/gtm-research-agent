@@ -1,8 +1,10 @@
 from pathlib import Path
 
 import httpx
+import pytest
 
 from gtm_research_agent.core.config import Settings
+from gtm_research_agent.core.exceptions import UnsafeURLError
 from gtm_research_agent.services.crawler.robots import RobotsChecker
 
 
@@ -82,4 +84,21 @@ def test_can_fetch_allows_all_when_robots_txt_fetch_fails():
     checker = RobotsChecker(settings=Settings(user_agent="GTM-Research-Agent/0.1.0"), client=client)
 
     assert checker.can_fetch("https://example.com/private/secret") is True
+
+
+def test_robots_origin_is_validated_before_request():
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(status_code=200, text="", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    checker = RobotsChecker(settings=Settings(), client=client)
+
+    with pytest.raises(UnsafeURLError, match="non-public"):
+        checker.can_fetch("http://169.254.169.254/latest/meta-data")
+
+    assert request_count == 0
 
