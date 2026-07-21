@@ -54,10 +54,11 @@ def run_analysis_job(
     settings = settings or Settings()
     owns_analysis_repository = analysis_repository is None
     owns_crawl_repository = crawl_repository is None
-    owns_icp_repository = icp_repository is None
+    owns_icp_repository = icp_repository is None and icp_profile_id is not None
     analysis_repository = analysis_repository or AnalysisJobRepository.from_path(settings.database_path)
     crawl_repository = crawl_repository or CrawlJobRepository.from_path(settings.database_path)
-    icp_repository = icp_repository or ICPProfileRepository.from_path(settings.database_path)
+    if icp_repository is None and icp_profile_id is not None:
+        icp_repository = ICPProfileRepository.from_path(settings.database_path)
 
     try:
         _execute_analysis_job(
@@ -74,7 +75,7 @@ def run_analysis_job(
             analysis_repository.close()
         if owns_crawl_repository:
             crawl_repository.close()
-        if owns_icp_repository:
+        if owns_icp_repository and icp_repository is not None:
             icp_repository.close()
 
 
@@ -86,7 +87,7 @@ def _execute_analysis_job(
     ticker: str | None,
     analysis_repository: AnalysisJobRepository,
     crawl_repository: CrawlJobRepository,
-    icp_repository: ICPProfileRepository,
+    icp_repository: ICPProfileRepository | None,
 ) -> None:
     job = analysis_repository.get_job(job_id)
     if job is None:
@@ -98,6 +99,8 @@ def _execute_analysis_job(
 
     icp_profile: ICPProfile | None = None
     if icp_profile_id is not None:
+        if icp_repository is None:
+            raise RuntimeError("ICP repository is required when an ICP profile is requested")
         icp_profile = icp_repository.get(icp_profile_id)
         if icp_profile is None:
             _mark_job_failed(

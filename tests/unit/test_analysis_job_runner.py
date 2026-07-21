@@ -324,7 +324,9 @@ def test_run_analysis_job_leaves_queued_job_unchanged_when_job_missing(
             icp="ICP",
             pain_points=["Pain"],
         ),
-    ) as mock_analyze:
+    ) as mock_analyze, patch(
+        "gtm_research_agent.services.jobs.analysis_job_runner.ICPProfileRepository.from_path"
+    ) as mock_icp_from_path:
         run_analysis_job(
             "missing-analysis-job",
             settings=Settings(llm_provider="meta", meta_model_api_key="test-key"),
@@ -333,6 +335,7 @@ def test_run_analysis_job_leaves_queued_job_unchanged_when_job_missing(
         )
 
     mock_analyze.assert_not_called()
+    mock_icp_from_path.assert_not_called()
     job = analysis_repo.get_job(analysis_job_id)
     assert job is not None
     assert job.status == JOB_STATUS_QUEUED
